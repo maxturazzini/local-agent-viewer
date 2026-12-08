@@ -1466,10 +1466,14 @@ def _migrate_pricing_columns():
         try:
             migrate_long_context_columns(conn)
             apply_long_context_tiers(conn)
+            # LAV-104: the interactions list reads session_sources.entrypoint
+            # (origin class); same reason, same healing by the next parse.
+            from lav.parsers.jsonl import _migrate_add_session_entrypoint
+            _migrate_add_session_entrypoint(conn)
         finally:
             conn.close()
     except sqlite3.Error as e:
-        print(f"[server] long-context pricing migration skipped: {e}")
+        print(f"[server] startup migration skipped: {e}")
 
 
 def main():

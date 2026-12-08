@@ -4,6 +4,7 @@ Predefined SQL queries for LocalAgentViewer statistics and analysis.
 All queries support 4-dimensional filtering: project_id, user_id, host_id, source.
 """
 
+import re
 import sqlite3
 from collections import namedtuple
 
@@ -91,6 +92,181 @@ def build_filters(project_id=None, user_id=None, host_id=None,
 def _join_session_sources(table_alias='t'):
     """Return LEFT JOIN clause for session_sources."""
     return f"LEFT JOIN session_sources ss ON ss.session_id = {table_alias}.session_id AND ss.project_id = {table_alias}.project_id"
+
+
+# ── Period (LAV-104) ────────────────────────────────────────
+#
+# ONE definition of "a session in a period", used by get_interactions, semantic
+# search (MCP and `lav kb search`) and mem_recall: the session has messages in
+# [since, until). A session with no messages at all (1.275 of 19.467 on the dev
+# node) falls back to its start, `interactions.timestamp`, like session_manifest.
+# The dashboard's start/end filter (build_filters) is still "started in the period".
+#
+# Stored timestamps are UTC with a Z and milliseconds; the bounds are built in the
+# same shape, so plain string comparison is exact. Calendar inputs (days, months,
+# today, yesterday) are LOCAL days of the machine running the query.
+
+_PERIOD_DAYS_RE = re.compile(r"^(\d+)d$")
+
+
+def _utc_iso(dt) -> str:
+    from datetime import timezone
+    dt = dt.astimezone(timezone.utc)
+    return dt.strftime("%Y-%m-%dT%H:%M:%S.") + f"{dt.microsecond // 1000:03d}Z"
+
+
+def parse_period_bound(value, *, end=False, now=None):
+    """'2026-11-20', '2026-11', '7d', 'today', 'yesterday' or an ISO datetime -> UTC bound.
+
+    As `until` (end=True) a day or a month means "through its end": the bound is
+    the start of the next day or month, used as `timestamp < bound`. An ISO
+    datetime is taken as is (local time when it has no offset). Raises ValueError
+    with the accepted forms when the value is none of them.
+    """
+    from datetime import datetime, timedelta
+    if value is None or str(value).strip() == "":
+        return None
+    v = str(value).strip().lower()
+    now = now or datetime.now().astimezone()
+    midnight = now.replace(hour=0, minute=0, second=0, microsecond=0)
+    m = _PERIOD_DAYS_RE.match(v)
+    if m:
+        return _utc_iso(now - timedelta(days=int(m.group(1))))
+    if v == "today":
+        return _utc_iso(midnight + timedelta(days=1) if end else midnight)
+    if v == "yesterday":
+        return _utc_iso(midnight if end else midnight - timedelta(days=1))
+    try:
+        if re.match(r"^\d{4}-\d{2}$", v):
+            first = datetime.strptime(v, "%Y-%m").astimezone()
+            if end:
+                first = (first.replace(day=28) + timedelta(days=4)).replace(day=1)
+            return _utc_iso(first)
+        if re.match(r"^\d{4}-\d{2}-\d{2}$", v):
+            day = datetime.strptime(v, "%Y-%m-%d").astimezone()
+            return _utc_iso(day + timedelta(days=1) if end else day)
+        dt = datetime.fromisoformat(str(value).strip().replace("Z", "+00:00").replace("z", "+00:00"))
+        return _utc_iso(dt if dt.tzinfo else dt.astimezone())
+    except ValueError:
+        raise ValueError(f"unrecognised period bound {value!r}: use YYYY-MM-DD, YYYY-MM, "
+                         f"Nd (e.g. 7d), today, yesterday or an ISO datetime") from None
+
+
+def period_window_sql(since=None, until=None, alias="c"):
+    """(sql_condition, params) selecting the sessions of `alias` active in the period.
+
+    `since`/`until` are bounds already parsed by parse_period_bound (UTC strings).
+    Returns ("", []) when both are None. The message side reads
+    idx_msg_ts_session (timestamp, session_id, project_id) as a covering range.
+    """
+    conds, params = [], []
+    if since:
+        conds.append("timestamp >= ?"); params.append(since)
+    if until:
+        conds.append("timestamp < ?"); params.append(until)
+    if not conds:
+        return "", []
+    msg_cond = " AND ".join(conds)
+    start_cond = " AND ".join(f"{alias}.{c}" for c in conds)
+    sql = (f"(({alias}.session_id, {alias}.project_id) IN "
+           f"(SELECT session_id, project_id FROM messages WHERE {msg_cond}) "
+           f"OR ({start_cond} AND NOT EXISTS (SELECT 1 FROM messages mw "
+           f"WHERE mw.session_id = {alias}.session_id AND mw.project_id = {alias}.project_id)))")
+    return sql, params + params
+
+
+def period_session_ids(conn, since=None, until=None):
+    """Distinct session_ids active in the period (for the Qdrant HasId filter)."""
+    cond, params = period_window_sql(since, until, alias="c")
+    if not cond:
+        return None
+    return [r[0] for r in conn.execute(
+        f"SELECT DISTINCT c.session_id FROM interactions c WHERE {cond}", params)]
+
+
+# ── Session origin (LAV-104) ────────────────────────────────
+#
+# Who started a session: a person at the keyboard, a person through another
+# channel, a job, or a tool checking itself. The parser stores only raw signals
+# (session_sources.entrypoint, session_sources.meta_json); the class is computed
+# HERE, at query time, so a changed rule applies at once with no backfill. Same
+# pattern as _error_class_expr: Python constants generate the SQL.
+#
+# ORDER IS LOAD-BEARING. A relayed session runs headless (entrypoint sdk-cli), so
+# relayed must win over the automated entrypoint; a harness check can carry any
+# entrypoint, so it goes first. Private prefixes come from taxonomy.json
+# ("origin" section) and are matched on the start of `interactions.display`.
+
+ORIGIN_INTERACTIVE = "interactive"   # a person at the keyboard
+ORIGIN_RELAYED = "relayed"           # a person through another channel (chat bot, bridge)
+ORIGIN_AUTOMATED = "automated"       # scheduled jobs and scripts
+ORIGIN_HARNESS = "harness"           # automatic checks run by a tool
+ORIGIN_UNKNOWN = "unknown"           # no signal (Claude Code before March 2026)
+ORIGINS = (ORIGIN_INTERACTIVE, ORIGIN_RELAYED, ORIGIN_AUTOMATED, ORIGIN_HARNESS, ORIGIN_UNKNOWN)
+
+# Claude Code writes `entrypoint` on every transcript record since March 2026.
+ORIGIN_INTERACTIVE_ENTRYPOINTS = ("claude-vscode", "cli", "claude-desktop")
+ORIGIN_AUTOMATED_ENTRYPOINTS = ("sdk-cli", "sdk-ts")
+# Sources that only exist with a person typing in an app.
+ORIGIN_INTERACTIVE_SOURCES = ("chatgpt", "claude_ai", "cowork_desktop", "cowork_remote",
+                              "codex_cli", "codex_desktop", "codex_vscode", "codex_local",
+                              "chatgpt_work_desktop")
+# Built-in, not private: a Codex guardian (session_meta.source.subagent.other) and
+# a Claude Desktop scheduled task (title rewritten by strip_system_tags).
+ORIGIN_GUARDIAN_META_MARKER = '"guardian"'
+ORIGIN_AUTOMATED_TITLE_PREFIXES = ("[scheduled-task ",)
+
+
+def _sql_literal(text: str) -> str:
+    return "'" + text.replace("'", "''") + "'"
+
+
+def _origin_class_expr(c="c", ss="ss"):
+    """SQL CASE giving the origin class of an interactions row joined to session_sources."""
+    from lav import taxonomy
+    title = f"ltrim(COALESCE({c}.display, ''), ' ' || char(9) || char(10) || char(13))"
+    entry = f"COALESCE({ss}.entrypoint, '')"
+    source = f"COALESCE({ss}.source, '')"
+
+    def starts(prefixes):
+        return [f"substr({title}, 1, {len(p)}) = {_sql_literal(p)}" for p in prefixes]
+
+    def among(col, values):
+        return [f"{col} IN ({', '.join(_sql_literal(v) for v in values)})"] if values else []
+
+    branches = (
+        (ORIGIN_HARNESS, [f"instr(COALESCE({ss}.meta_json, ''), {_sql_literal(ORIGIN_GUARDIAN_META_MARKER)}) > 0"]
+                         + starts(taxonomy.HARNESS_PROMPT_PREFIXES)),
+        (ORIGIN_RELAYED, starts(taxonomy.RELAYED_PROMPT_PREFIXES)),
+        (ORIGIN_AUTOMATED, among(entry, ORIGIN_AUTOMATED_ENTRYPOINTS)
+                           + starts(ORIGIN_AUTOMATED_TITLE_PREFIXES)
+                           + starts(taxonomy.AUTOMATED_PROMPT_PREFIXES)),
+        (ORIGIN_INTERACTIVE, among(entry, ORIGIN_INTERACTIVE_ENTRYPOINTS)
+                             + among(source, ORIGIN_INTERACTIVE_SOURCES)),
+    )
+    whens = " ".join(f"WHEN {' OR '.join(conds)} THEN {_sql_literal(cls)}"
+                     for cls, conds in branches if conds)
+    return f"(CASE {whens} ELSE {_sql_literal(ORIGIN_UNKNOWN)} END)"
+
+
+def origin_counts(conn, since=None, until=None, top_level=True):
+    """Sessions per origin class and source, for a period (bounds from parse_period_bound)."""
+    cond, params = period_window_sql(since, until, alias="c")
+    where = []
+    if cond:
+        where.append(cond)
+    if top_level:
+        where.append("COALESCE(c.parent_session_id, '') = ''")
+    sql = (f"SELECT {_origin_class_expr()} AS origin, COALESCE(ss.source, 'unknown') AS source, "
+           f"COUNT(*) AS sessions FROM interactions c {_join_session_sources('c')} "
+           f"{'WHERE ' + ' AND '.join(where) if where else ''} "
+           f"GROUP BY 1, 2 ORDER BY 1, 3 DESC")
+    rows = run_query(conn, sql, params or None)
+    totals = {}
+    for r in rows:
+        totals[r["origin"]] = totals.get(r["origin"], 0) + r["sessions"]
+    return {"since": since, "until": until, "top_level": top_level,
+            "totals": totals, "total": sum(totals.values()), "by_source": rows}
 
 
 def _and_clause(where, clause):
@@ -1794,8 +1970,14 @@ _TOP_LEVEL_SQL = """(c.parent_session_id IS NULL
 def get_interactions_list(conn, project_id=None, user_id=None, host_id=None,
                            search=None, start_date=None, end_date=None,
                            limit=50, offset=0, client_source=None,
-                           classification=None, sensitivity=None, grouped=True):
+                           classification=None, sensitivity=None, grouped=True,
+                           since=None, until=None, origins=None):
     """Get list of interactions with 4D filters + optional metadata filters.
+
+    LAV-104: `since`/`until` (bounds from parse_period_bound) select the sessions
+    ACTIVE in the period (period_window_sql), unlike start_date/end_date, which
+    select by start. `origins` keeps only the given origin classes. Every row
+    carries its `origin`.
 
     When grouped=True (default) only top-level masters (parent_session_id IS NULL)
     are returned, with cost_usd/total_tokens rolled up over the session and all its
@@ -1871,6 +2053,22 @@ def get_interactions_list(conn, project_id=None, user_id=None, host_id=None,
             where = " WHERE " + extra
         params.append(sensitivity)
 
+    # A pasted session id is found whatever the period, like the date filters above.
+    if search and re.match(r'^[0-9a-f]{8}-[0-9a-f]{4}-', search, re.IGNORECASE):
+        since = until = None
+    period_cond, period_params = period_window_sql(since, until, alias="c")
+    if period_cond:
+        where = (where + " AND " if where else " WHERE ") + period_cond
+        params.extend(period_params)
+
+    origin_expr = _origin_class_expr()
+    if origins:
+        wanted = [o for o in origins if o in ORIGINS]
+        if wanted:
+            where = (where + " AND " if where else " WHERE ") + \
+                f"{origin_expr} IN ({', '.join('?' for _ in wanted)})"
+            params.extend(wanted)
+
     # Grouped mode: only show top-level masters. Applied to BOTH the SELECT and the
     # COUNT WHERE so pagination/total stay consistent. The descendant rollup happens
     # in Python below (correct for arbitrary nesting depth), which also fills cost_usd.
@@ -1900,6 +2098,7 @@ def get_interactions_list(conn, project_id=None, user_id=None, host_id=None,
             c.parent_session_id,
             c.agent_id,
             COALESCE(ss.source, 'unknown') as client_source,
+            {origin_expr} as origin,
             p.name as project_name,
             u.username,
             h.hostname,
@@ -3217,7 +3416,9 @@ EXPORT_CHILD_TABLES = (
 
 _EXPORT_INTERACTION_SQL = """
     SELECT c.*, p.name as project_name, u.username, h.hostname, h.os_type,
-           COALESCE(ss.source, 'unknown') as client_source
+           COALESCE(ss.source, 'unknown') as client_source,
+           COALESCE(ss.entrypoint, '') as client_entrypoint,
+           ss.meta_json as client_meta_json
     FROM interactions c
     LEFT JOIN projects p ON p.id = c.project_id
     LEFT JOIN users u ON u.id = c.user_id

@@ -191,11 +191,21 @@ class InteractionVectorStore:
         self,
         query: str,
         limit: int = 10,
-        filters: Optional[Dict] = None
+        filters: Optional[Dict] = None,
+        session_ids: Optional[List[str]] = None,
     ) -> List[SearchResult]:
-        """Semantic search with optional filters."""
+        """Semantic search with optional filters.
+
+        ``session_ids`` (LAV-104) restricts the search to those sessions: the
+        period is decided in SQL (queries.period_session_ids) and passed here as
+        point ids, so Qdrant and SQL share one definition of "in the period"
+        instead of filtering on the payload's start timestamp. An empty list
+        means no session is in the period: nothing to search.
+        """
+        if session_ids is not None and not session_ids:
+            return []
         query_vector = self.embed(query)
-        qdrant_filter = self._build_filter(filters) if filters else None
+        qdrant_filter = self._build_filter(filters or {}, session_ids)
 
         response = self.client.query_points(
             collection_name=self.collection,
@@ -301,9 +311,12 @@ class InteractionVectorStore:
         """Convert session_id string to Qdrant-compatible int ID."""
         return int(hashlib.md5(session_id.encode()).hexdigest()[:15], 16)
 
-    def _build_filter(self, filters: Dict) -> models.Filter:
-        """Build Qdrant filter from dict."""
+    def _build_filter(self, filters: Dict, session_ids: Optional[List[str]] = None) -> models.Filter:
+        """Build Qdrant filter from dict (plus an optional HasId on session_ids)."""
         conditions = []
+        if session_ids is not None:
+            conditions.append(models.HasIdCondition(
+                has_id=sorted({self._session_to_id(s) for s in session_ids})))
 
         for key, value in filters.items():
             if isinstance(value, list):

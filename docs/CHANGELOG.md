@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+LAV-104: one definition of a period, `since`/`until` on semantic search, the origin of each session, real titles.
+- **Period**: a session is in a period when it has messages in it (`queries.period_window_sql`), for `get_interactions`, `semantic_search`, `lav search`, `lav kb search`. Inputs `YYYY-MM-DD`, `YYYY-MM`, `7d`, `today`, `yesterday`, ISO datetime, in local time; a day or month as `until` is included whole. MCP/CLI `start`/`end` become aliases of `since`/`until` (before: sessions *started* in the period; November on the dev node: 1.252 started, 1.260 active). The dashboard keeps its start-based filter. New index `idx_msg_ts_session`: the 30-day window from 5,8 s to ~0,1 s.
+- **Semantic search in a period**: the window's session ids go to Qdrant as `HasIdCondition`, so SQL and Qdrant share the definition (the payload `timestamp` is the session start).
+- **Origin**: `interactive`, `relayed`, `automated`, `harness`, `unknown`, computed in SQL at query time from raw signals: new `session_sources.entrypoint` (Claude Code, since March 2026), Codex guardian in `meta_json`, private prefixes in `taxonomy.json` `origin`. `origin` on every interactions row, `--origin`/`origin` filters, `lav origins`. Dev node, last 30 days, top level: 478 interactive, 132 harness, 4 automated, 17 unknown (no transcript, or the unrecognised entrypoint `orca`).
+- **Titles**: wrappers skipped or unwrapped (Chrome extension instructions, task notifications, skill bodies, Codex base instructions, pastes, scheduled tasks, fork boilerplate), 30 user messages looked at, `/command` or `[skill name]` as fallback. Dev node: injected titles 1.119 → 17 of 17.952 (0,09%).
+- **Sync**: entrypoint and meta_json now travel with new sessions (fill-only). History: `lav backfill titles` and `lav backfill origin` on every node, the agent's `--dump-map` applied on the collector with `--map`.
+- `lav kb search --format brief` read the fields at the wrong level (timestamp, project and summary were empty) and `--format brief` truncated session ids to 12 characters: fixed, full ids.
+
 LAV-103: `lav-mcp` over HTTP takes its key from the `Authorization: Bearer` header and filters clients by network, so an agent machine can use the collector's MCP instead of a local stdio server on its partial DB.
 - **Why**: on the dev node the stdio MCP read the agent DB (no sessions from the other node, classification stopped in July, a 24 KB local Qdrant). And the only way to pass a key was the `api_key` tool argument, which the model writes and which ends up in the transcripts LAV itself indexes.
 - **Keys**: unchanged levels, the same two env vars as the CLI. `LAV_READ_API_KEY` unset = reads open; `LAV_API_KEY` unset = writes disabled. New: the write key also grants read, and comparisons are constant-time.

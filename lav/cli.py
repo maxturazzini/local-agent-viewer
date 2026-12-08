@@ -168,13 +168,17 @@ def _print_brief(data):
         return
     for item in data:
         if isinstance(item, dict):
+            # `lav kb search` results carry their fields inside `payload` (LAV-104).
+            if isinstance(item.get("payload"), dict):
+                item = {**item["payload"], **{k: v for k, v in item.items() if k != "payload"}}
             sid = item.get("session_id", "")
-            ts = item.get("timestamp", "")[:16]
+            ts = (item.get("timestamp") or "")[:16]
             proj = item.get("project_name", item.get("project", ""))
             summary = item.get("meta_summary") or item.get("summary") or item.get("display", "")
             if summary and len(summary) > 80:
                 summary = summary[:77] + "..."
-            print(f"{ts}  {sid[:12]}  {proj or '-':<20}  {summary}")
+            # Full id: a truncated one cannot be passed to `lav show`.
+            print(f"{ts}  {sid}  {proj or '-':<20}  {summary}")
         else:
             print(item)
 
@@ -207,6 +211,16 @@ def _nonneg_int(value):
     return n
 
 
+def _period_args(args):
+    """--since/--until (and the legacy --start/--end aliases) -> UTC bounds (LAV-104)."""
+    from lav.queries import parse_period_bound
+    try:
+        return (parse_period_bound(getattr(args, "since", None) or getattr(args, "start", None)),
+                parse_period_bound(getattr(args, "until", None) or getattr(args, "end", None), end=True))
+    except ValueError as e:
+        _die(str(e))
+
+
 def _resolve_name_to_id(conn, table, column, value):
     """Resolve a name (project, user) to its integer ID."""
     from lav.queries import run_query
@@ -222,9 +236,10 @@ def cmd_search(args):
     if not conn:
         _die("No database. Run lav-parse first.")
 
-    from lav.queries import get_interactions_list
+    from lav.queries import get_interactions_list, parse_period_bound
 
     try:
+        since, until = _period_args(args)
         project_id = _resolve_name_to_id(conn, "projects", "name", args.project) if args.project else None
         user_id = _resolve_name_to_id(conn, "users", "username", args.user) if args.user else None
 
@@ -233,8 +248,9 @@ def cmd_search(args):
             project_id=project_id,
             user_id=user_id,
             search=args.query,
-            start_date=args.start,
-            end_date=args.end,
+            since=since,
+            until=until,
+            origins=[o.strip() for o in args.origin.split(",")] if getattr(args, "origin", None) else None,
             limit=args.limit,
             grouped=False,  # search must surface every session (incl. slaves), not collapse to masters
         )
@@ -314,7 +330,20 @@ def cmd_kb_search(args):
     if args.project:
         filters["project"] = args.project
 
-    results = store.search(args.query, limit=args.limit, filters=filters if filters else None)
+    session_ids = None
+    if args.since or args.until:
+        from lav.queries import period_session_ids
+        since, until = _period_args(args)
+        conn = _get_read_connection()
+        if not conn:
+            _die("No database. Run lav-parse first.")
+        try:
+            session_ids = period_session_ids(conn, since, until)
+        finally:
+            conn.close()
+
+    results = store.search(args.query, limit=args.limit, filters=filters if filters else None,
+                           session_ids=session_ids)
     out = [
         {"session_id": r.session_id, "score": r.score, "payload": r.payload}
         for r in results
@@ -634,6 +663,10 @@ def cmd_backfill(args):
         return cmd_backfill_claude_ai_outcomes(args)
     if args.backfill_command == "codex-titles":
         return cmd_backfill_codex_titles(args)
+    if args.backfill_command == "titles":
+        return cmd_backfill_titles(args)
+    if args.backfill_command == "origin":
+        return cmd_backfill_origin(args)
     if args.backfill_command == "cache-ttl":
         return cmd_backfill_cache_ttl(args)
     _die(f"Unknown backfill subcommand '{args.backfill_command}'.")
@@ -910,6 +943,186 @@ def _scan_cache_1h(roots) -> dict:
                         if tokens and msg.get("id"):
                             found[msg["id"]] = tokens
     return found
+
+
+# ── LAV-104: titles, origin signals, origin counts ──────────
+
+# Sources whose title comes from update_interaction(); chatgpt and claude_ai keep
+# the title their export gives them.
+_TITLE_BACKFILL_SOURCE_SQL = "COALESCE(ss.source, '') NOT IN ('chatgpt', 'claude_ai')"
+
+
+def _looks_injected(text) -> bool:
+    """A title that is still a wrapper. One predicate for before AND after."""
+    from lav.parsers.jsonl import _INJECTED_TEXT_PREFIXES
+    t = (text or "").lstrip()
+    return bool(t) and (t.startswith("<") or t.startswith(_INJECTED_TEXT_PREFIXES))
+
+
+def cmd_backfill_titles(args):
+    """LAV-104: re-derive `display` from `messages` with the current wrapper rules.
+
+    Local DB only and identical on every node: the title comes from the session's
+    own messages, which both nodes hold. `summary` is rewritten only when it is
+    itself a wrapper; a title from the transcript (ai-title, custom-title) stays.
+    """
+    from lav.parsers.jsonl import derive_display, init_db, smart_title
+
+    db_path = Path(args.db).expanduser() if args.db else UNIFIED_DB_PATH
+    t0 = time.time()
+    conn = init_db(db_path)
+    try:
+        rows = conn.execute(f"""
+            SELECT c.session_id, c.project_id, c.display, c.summary
+            FROM interactions c {_join_ss_sql()}
+            WHERE {_TITLE_BACKFILL_SOURCE_SQL}
+        """).fetchall()
+        before = sum(1 for r in rows if _looks_injected(r[2]))
+        updates = []
+        for sid, pid, old_display, old_summary in rows:
+            new_display = (derive_display(conn, sid, pid) or "")[:200]
+            if not new_display or new_display == (old_display or ""):
+                continue
+            new_summary = smart_title(new_display) if _looks_injected(old_summary) or not old_summary else old_summary
+            updates.append((new_display, new_summary, sid, pid))
+        if not args.dry_run and updates:
+            conn.execute("BEGIN IMMEDIATE")
+            conn.executemany("UPDATE interactions SET display = ?, summary = ? "
+                             "WHERE session_id = ? AND project_id = ?", updates)
+            conn.commit()
+        after_rows = {(u[2], u[3]): u[0] for u in updates}
+        after = sum(1 for sid, pid, d, _ in rows if _looks_injected(after_rows.get((sid, pid), d)))
+    finally:
+        conn.close()
+    result = {
+        "status": "DRY-RUN" if args.dry_run else "APPLIED",
+        "sessions_checked": len(rows),
+        "titles_changed": len(updates),
+        "injected_titles_before": before,
+        "injected_titles_after": after,
+        "injected_pct_after": round(100.0 * after / len(rows), 2) if rows else 0.0,
+        "seconds": round(time.time() - t0, 1),
+    }
+    if args.show and updates:
+        result["sample"] = [u[0][:100] for u in updates[: args.show]]
+    _output(result, args.format) if args.format != "brief" else print(
+        " ".join(f"{k}={v}" for k, v in result.items() if k != "sample"))
+
+
+def _join_ss_sql():
+    return ("LEFT JOIN session_sources ss ON ss.session_id = c.session_id "
+            "AND ss.project_id = c.project_id")
+
+
+def _scan_entrypoints(roots):
+    """{session_id: entrypoint} from Claude Code transcripts. Subagent files are
+    keyed by the parser's synthetic id <parent>::agent-<agentId> (LAV-66)."""
+    out = {}
+    for root in roots:
+        for path in Path(root).rglob("*.jsonl"):
+            try:
+                with open(path, errors="replace") as fh:
+                    for line in fh:
+                        if '"entrypoint"' not in line:
+                            continue
+                        try:
+                            rec = json.loads(line)
+                        except ValueError:
+                            continue
+                        ep, sid = rec.get("entrypoint"), rec.get("sessionId")
+                        if not ep or not sid:
+                            continue
+                        if path.name.startswith("agent-"):
+                            agent = rec.get("agentId") or path.stem[len("agent-"):]
+                            if agent and "::agent-" not in sid:
+                                sid = f"{sid}::agent-{agent}"
+                        out.setdefault(sid, ep)
+                        break
+            except OSError:
+                continue
+    return out
+
+
+def cmd_backfill_origin(args):
+    """LAV-104: fill session_sources.entrypoint (and Codex meta_json) on old rows.
+
+    The entrypoint is only in the transcripts, which stay on the node where the
+    session ran; the sync never updates an existing row. So: run it on each node,
+    `--dump-map FILE` on the agent, copy the file, `--map FILE` on the collector.
+    The map also carries meta_json (it marks Codex guardians), which the collector
+    never received before LAV-104.
+    """
+    from lav.config import get_claude_projects_dirs
+    from lav.parsers.jsonl import init_db
+    from lav import queries
+
+    db_path = Path(args.db).expanduser() if args.db else UNIFIED_DB_PATH
+    t0 = time.time()
+    entry = _scan_entrypoints(get_claude_projects_dirs(include_desktop_hint=False))
+    meta = {}
+    for path in args.map or []:
+        data = json.loads(Path(path).expanduser().read_text())
+        for k, v in (data.get("entrypoint") or {}).items():
+            entry.setdefault(k, v)
+        for k, v in (data.get("meta_json") or {}).items():
+            meta.setdefault(k, v)
+
+    conn = init_db(db_path)  # adds the column
+    try:
+        if args.dump_map:
+            local_meta = dict(conn.execute(
+                "SELECT session_id, meta_json FROM session_sources WHERE meta_json IS NOT NULL"
+            ).fetchall())
+            local_entry = dict(conn.execute(
+                "SELECT session_id, entrypoint FROM session_sources WHERE COALESCE(entrypoint, '') != ''"
+            ).fetchall())
+            Path(args.dump_map).expanduser().write_text(json.dumps(
+                {"entrypoint": {**local_entry, **entry}, "meta_json": {**meta, **local_meta}}))
+        todo_e = conn.execute("SELECT session_id, project_id FROM session_sources "
+                              "WHERE COALESCE(entrypoint, '') = ''").fetchall()
+        upd_e = [(entry[sid], sid, pid) for sid, pid in todo_e if sid in entry]
+        todo_m = conn.execute("SELECT session_id, project_id FROM session_sources "
+                              "WHERE meta_json IS NULL").fetchall()
+        upd_m = [(meta[sid], sid, pid) for sid, pid in todo_m if sid in meta]
+        if not args.dry_run and (upd_e or upd_m):
+            conn.execute("BEGIN IMMEDIATE")
+            conn.executemany("UPDATE session_sources SET entrypoint = ? "
+                             "WHERE session_id = ? AND project_id = ? AND COALESCE(entrypoint, '') = ''", upd_e)
+            conn.executemany("UPDATE session_sources SET meta_json = ? "
+                             "WHERE session_id = ? AND project_id = ? AND meta_json IS NULL", upd_m)
+            conn.commit()
+        counts = queries.origin_counts(conn, queries.parse_period_bound("30d"), None)
+    finally:
+        conn.close()
+    result = {
+        "status": "DRY-RUN" if args.dry_run else "APPLIED",
+        "transcripts_with_entrypoint": len(entry),
+        "entrypoint_rows_updated": len(upd_e),
+        "meta_json_rows_updated": len(upd_m),
+        "origin_last_30d_top_level": counts["totals"],
+        "seconds": round(time.time() - t0, 1),
+    }
+    if args.format == "brief":
+        print(" ".join(f"{k}={v}" for k, v in result.items()))
+    else:
+        _output(result, args.format)
+
+
+def cmd_origins(args):
+    """LAV-104: sessions per origin class (and source) in a period."""
+    from lav import queries
+    conn = _get_read_connection()
+    if not conn:
+        _die("No database. Run lav-parse first.")
+    try:
+        since, until = _period_args(args)
+        data = queries.origin_counts(conn, since, until, top_level=not args.all_sessions)
+    finally:
+        conn.close()
+    if args.format == "brief":
+        print("  ".join(f"{k}={v}" for k, v in sorted(data["totals"].items())) + f"  total={data['total']}")
+    else:
+        _output(data, args.format)
 
 
 def cmd_backfill_cache_ttl(args):
@@ -1373,8 +1586,11 @@ def _add_common_args(parser):
     """Add common filter args to a subparser."""
     parser.add_argument("--project", help="Filter by project name")
     parser.add_argument("--user", help="Filter by username")
-    parser.add_argument("--start", help="Start date (YYYY-MM-DD)")
-    parser.add_argument("--end", help="End date (YYYY-MM-DD)")
+    parser.add_argument("--since", help="Sessions with activity from: YYYY-MM-DD, YYYY-MM, 7d, today, "
+                                         "yesterday or ISO datetime (local time)")
+    parser.add_argument("--until", help="Activity up to, same forms; a day or month is included whole")
+    parser.add_argument("--start", help="Legacy alias of --since")
+    parser.add_argument("--end", help="Legacy alias of --until")
     parser.add_argument("--limit", type=_nonneg_int, default=20, help="Max results (default: 20)")
     parser.add_argument("--format", choices=["json", "table", "brief"], default="json",
                         help="Output format (default: json)")
@@ -1438,8 +1654,20 @@ def build_parser():
 
     # ── search ──
     p_search = sub.add_parser("search", help="Full-text search in interactions")
-    p_search.add_argument("query", help="Search query")
+    p_search.add_argument("query", nargs="?", default=None,
+                          help="Search query (optional: without it, lists the period)")
+    p_search.add_argument("--origin", help="Comma-separated origin classes to keep: "
+                                           "interactive,relayed,automated,harness,unknown")
     _add_common_args(p_search)
+
+    # origins (LAV-104)
+    p_orig = sub.add_parser("origins", help="LAV-104: sessions per origin class in a period")
+    p_orig.add_argument("--since", default="30d", help="Default: 30d")
+    p_orig.add_argument("--until")
+    p_orig.add_argument("--all-sessions", action="store_true",
+                        help="Count subagent sessions too (default: top-level only)")
+    _add_format_arg(p_orig)
+    p_orig.set_defaults(func=cmd_origins)
     p_search.set_defaults(func=cmd_search)
 
     # ── show ──
@@ -1469,6 +1697,8 @@ def build_parser():
     p_kb_search.add_argument("--tags", help="Comma-separated tags to filter by")
     p_kb_search.add_argument("--project", help="Filter by project name")
     p_kb_search.add_argument("--limit", type=_nonneg_int, default=10, help="Max results (default: 10)")
+    p_kb_search.add_argument("--since", help="Only sessions with activity from (same forms as lav search)")
+    p_kb_search.add_argument("--until", help="Only sessions with activity up to")
     _add_format_arg(p_kb_search)
     p_kb_search.set_defaults(func=cmd_kb_search)
 
@@ -1640,6 +1870,33 @@ def build_parser():
     p_bf_cc.add_argument("--dry-run", action="store_true", help="Report only, write nothing")
     _add_format_arg(p_bf_cc)
     p_bf_cc.set_defaults(func=cmd_backfill)
+
+    p_bf_ti = bf_sub.add_parser(
+        "titles",
+        help="LAV-104: re-derive titles that are still injected wrappers",
+        description="Re-derives interactions.display from messages with the current wrapper rules "
+                    "(browser instructions, skill bodies, task notifications, scheduled tasks, "
+                    "pastes, Codex base instructions). Local DB only, same result on every node.",
+    )
+    p_bf_ti.add_argument("--db", help=f"SQLite DB path (default: {UNIFIED_DB_PATH})")
+    p_bf_ti.add_argument("--dry-run", action="store_true", help="Report only, write nothing")
+    p_bf_ti.add_argument("--show", type=_nonneg_int, default=0, help="Include N new titles in the report")
+    _add_format_arg(p_bf_ti)
+    p_bf_ti.set_defaults(func=cmd_backfill)
+
+    p_bf_or = bf_sub.add_parser(
+        "origin",
+        help="LAV-104: fill session_sources.entrypoint / meta_json on rows parsed before",
+        description="Reads `entrypoint` from this node's Claude Code transcripts. Run it on each "
+                    "node; the collector has no agent transcripts: --dump-map on the agent, copy "
+                    "the file, --map on the collector (it also carries Codex meta_json).",
+    )
+    p_bf_or.add_argument("--db", help=f"SQLite DB path (default: {UNIFIED_DB_PATH})")
+    p_bf_or.add_argument("--map", action="append", help="JSON from another node's --dump-map. Repeatable")
+    p_bf_or.add_argument("--dump-map", dest="dump_map", help="Write this node's map to FILE")
+    p_bf_or.add_argument("--dry-run", action="store_true", help="Report only, write nothing")
+    _add_format_arg(p_bf_or)
+    p_bf_or.set_defaults(func=cmd_backfill)
 
     # reconcile (LAV-98)
     p_rec = sub.add_parser(

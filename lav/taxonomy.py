@@ -72,7 +72,27 @@ _FIELDS_SAMPLE = _FIELDS.get("sample_json")
 _ENT = _DATA.get("entities", {}) or {}
 USER_ALIASES = [a for a in _ENT.get("user_aliases", []) if isinstance(a, str) and a.strip()]
 COMMUNICATION_TOOL_PATTERNS = [t for t in _ENT.get("communication_tools", []) if isinstance(t, str) and t.strip()]
-AUTOMATED_PROMPT_PREFIXES = [t for t in _ENT.get("automated_prompt_prefixes", []) if isinstance(t, str) and t.strip()]
+# Session origin (LAV-104). First-user-message prefixes, matched on the session's
+# title (`interactions.display`), so they must be what the session really opens
+# with, after injected wrappers are skipped:
+#   automated_prompt_prefixes  scheduled jobs and scripts (reports, digests, diaries)
+#   relayed_prompt_prefixes    the user acting through another channel (a chat bot,
+#                              a browser bridge) that runs the agent for them
+#   harness_prompt_prefixes    automatic checks run by a tool (approval reviewers,
+#                              title generators), no person behind them
+# `origin.automated_prompt_prefixes` supersedes `entities.automated_prompt_prefixes`;
+# both are read and merged, so an older private taxonomy keeps working.
+_ORIGIN = _DATA.get("origin", {}) or {}
+
+
+def _prefixes(section: dict, key: str) -> list:
+    return [t for t in section.get(key, []) if isinstance(t, str) and t.strip()]
+
+
+AUTOMATED_PROMPT_PREFIXES = list(dict.fromkeys(
+    _prefixes(_ORIGIN, "automated_prompt_prefixes") + _prefixes(_ENT, "automated_prompt_prefixes")))
+RELAYED_PROMPT_PREFIXES = _prefixes(_ORIGIN, "relayed_prompt_prefixes")
+HARNESS_PROMPT_PREFIXES = _prefixes(_ORIGIN, "harness_prompt_prefixes")
 
 CLASSIFICATION_HEADER = _CLS.get("header", "")
 CLASSIFICATION_GUIDANCE = _CLS.get("guidance", "")

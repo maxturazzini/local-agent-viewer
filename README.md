@@ -169,6 +169,8 @@ The `lav` command provides direct access to queries, KB management, sync, and pr
 # Search interactions (SQLite FTS5)
 lav search "newsletter pipeline"
 lav search "newsletter" --project miniMe --limit 5 --start 2026-03-01
+lav search --since 7d --origin interactive,relayed --format brief   # sessions active last week, people only
+lav origins --since 30d --format brief    # interactive / relayed / automated / harness / unknown
 
 # Show full transcript
 lav show <session_id>
@@ -176,6 +178,7 @@ lav show <session_id>
 # Semantic search (Qdrant KB)
 lav kb search "how does the blog publisher work"
 lav kb search "debugging MCP" --classification development
+lav kb search "pricing call" --since 2026-11-20 --until 2026-11-30   # only sessions active in the period
 
 # KB management
 lav kb status <session_id>
@@ -203,6 +206,8 @@ lav backfill tool-outcomes
 # Rebuild Codex titles (see "Codex titles" below)
 lav backfill codex-titles
 lav backfill codex-titles --state-db /tmp/agent_state_5.sqlite   # another node's titles
+lav backfill titles                                  # titles still made of injected wrappers (each node)
+lav backfill origin --dump-map /tmp/origin.json      # where sessions were started from; --map on the collector
 ```
 
 **Output formats**: JSON (default, for piping/scripting), `--format table` (human-readable), `--format brief` (one line per result).

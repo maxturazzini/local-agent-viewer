@@ -317,6 +317,7 @@ CREATE TABLE IF NOT EXISTS session_sources (
     process_name TEXT,
     vm_process_name TEXT,
     meta_json TEXT,
+    entrypoint TEXT DEFAULT '',
     PRIMARY KEY (session_id, project_id)
 );
 
@@ -381,6 +382,10 @@ CREATE INDEX IF NOT EXISTS idx_token_model ON token_usage(model);
 CREATE INDEX IF NOT EXISTS idx_int_timestamp ON interactions(timestamp DESC);
 CREATE INDEX IF NOT EXISTS idx_msg_session ON messages(session_id);
 CREATE INDEX IF NOT EXISTS idx_msg_timestamp ON messages(timestamp);
+-- LAV-104: covering index for "sessions active in a period" (queries.period_window_sql):
+-- a range scan on timestamp that never touches the table. Without it SQLite scanned
+-- idx_messages_project, 5,8 s for 30 days on prod.
+CREATE INDEX IF NOT EXISTS idx_msg_ts_session ON messages(timestamp, session_id, project_id);
 CREATE INDEX IF NOT EXISTS idx_session_sources_source ON session_sources(source);
 -- update_interaction() reads these four tables by (session_id, project_id) for
 -- every session it touches; without these it scanned the whole project each time.
@@ -864,6 +869,16 @@ def _migrate_conversations_to_interactions(conn: sqlite3.Connection, db_path: Pa
     print("  Migration complete: old tables dropped")
 
 
+def _migrate_add_session_entrypoint(conn: sqlite3.Connection) -> None:
+    """LAV-104: `session_sources.entrypoint`, where a Claude Code session was started
+    from (claude-vscode, cli, claude-desktop, sdk-cli, sdk-ts...). A raw signal: the
+    origin class is computed at query time by queries._origin_class_expr()."""
+    cols = {row[1] for row in conn.execute("PRAGMA table_info(session_sources)").fetchall()}
+    if cols and "entrypoint" not in cols:
+        conn.execute("ALTER TABLE session_sources ADD COLUMN entrypoint TEXT DEFAULT ''")
+        conn.commit()
+
+
 def init_db(db_path: Path = UNIFIED_DB_PATH) -> sqlite3.Connection:
     """Initialize the unified SQLite database with schema."""
     db_path.parent.mkdir(parents=True, exist_ok=True)
@@ -928,6 +943,11 @@ def init_db(db_path: Path = UNIFIED_DB_PATH) -> sqlite3.Connection:
         _migrate_add_subagent_spawn(conn)
     except Exception as e:
         print(f"  subagent_spawn migration skipped: {e}")
+    # LAV-104: session_sources.entrypoint (raw origin signal from Claude Code)
+    try:
+        _migrate_add_session_entrypoint(conn)
+    except Exception as e:
+        print(f"  session entrypoint migration skipped: {e}")
     # LAV-93: entity graph tables (entities, entity_edges, entity_mentions)
     try:
         from lav.entities import ensure_schema as _ensure_entity_schema
@@ -1273,6 +1293,13 @@ _CLAUDE_SYSTEM_TAG_NAMES = (
     "command-name", "command-message", "command-args", "command-contents",
     "ide_opened_file", "ide_opened_files", "ide_selection", "ide_diagnostics",
     "system-reminder", "session-start-hook",
+    # LAV-104, tuned on prod's last 30 days of top-level titles: 130 sessions from
+    # VS Code opened with the Chrome extension's instructions, 2 with a
+    # background-task notification. The real request follows in a later message.
+    "browser_instruction", "task-notification",
+    # Found in the residual of the first pass (dev node): fork workers' boilerplate
+    # and Cowork's list of uploaded files.
+    "fork-boilerplate", "uploaded_files",
 )
 
 # LAV-91: Codex injects its own context the same way, and marks it `role: "user"`
@@ -1308,7 +1335,49 @@ _INJECTED_TEXT_PREFIXES = (
     "# AGENTS.md instructions",
     "Thread coordination:",
     "You are an agent in a team of agents collaborating",
+    # LAV-104: a loaded SKILL.md (Claude Code; same marker as classifiers.sources.
+    # SKILL_PREFIX) and Codex's own base instructions sent as a user message (75
+    # Codex titles on prod in 30 days).
+    "Base directory for this skill:",
+    "You are Codex, an agent based on",
 )
+
+# LAV-104: wrappers whose CONTENT is the useful part, so they are unwrapped, not
+# stripped (as LAV-91 does for Codex <task>). A paste keeps the pasted text; a
+# Claude Desktop scheduled task becomes "[scheduled-task <name>] <prompt>", and
+# that prefix is also what queries._origin_class_expr reads as `automated`.
+# A paste, a background task's request, a message from a team lead: the text
+# inside is the request. The closing tag is optional: 21 pastes on the dev node
+# were stored without it.
+_UNWRAP_TAG_NAMES = ("pasted_content", "background-task-input", "teammate-message")
+_UNWRAP_TAG_RE = re.compile(
+    r"<(" + "|".join(_UNWRAP_TAG_NAMES) + r")(?:\s[^>]*)?>(.*?)(?:</\1\s*>|$)",
+    re.DOTALL | re.IGNORECASE)
+_SKILL_TITLE_RE = re.compile(r"^\s*Base directory for this skill:\s*\S*/skills/([^/\s]+)")
+_SCHEDULED_TASK_RE = re.compile(
+    r"^\s*<scheduled-task(?:\s+name=\"([^\"]*)\")?[^>]*>(.*?)(?:</scheduled-task\s*>|$)",
+    re.DOTALL | re.IGNORECASE)
+_COMMAND_NAME_RE = re.compile(r"<command-name>\s*([^<]+?)\s*</command-name>(?:.*?<command-args>([^<]*)</command-args>)?",
+                              re.DOTALL | re.IGNORECASE)
+
+
+def _unwrap_injected(text: str) -> str:
+    m = _SCHEDULED_TASK_RE.match(text)
+    if m:
+        inner = " ".join(m.group(2).split())
+        return f"[scheduled-task {m.group(1) or ''}] {inner}".strip()
+    return _UNWRAP_TAG_RE.sub(lambda mm: mm.group(2).strip(), text)
+
+
+def command_title(text: str) -> str:
+    """'/mcp', '/bench args' from a slash-command wrapper, '[skill name]' from a
+    loaded SKILL.md; '' if neither. Used when every early user message is a
+    wrapper: a session of commands only, a subagent opened by a skill body."""
+    m = _COMMAND_NAME_RE.search(text or "")
+    if m:
+        return " ".join(filter(None, (m.group(1).strip(), (m.group(2) or "").strip())))
+    m = _SKILL_TITLE_RE.match(text or "")
+    return f"[skill {m.group(1)}]" if m else ""
 _SYSTEM_TAG_BLOCK_RE = re.compile(
     r"<(" + "|".join(_SYSTEM_TAG_NAMES) + r")(?:\s[^>]*)?>.*?</\1\s*>",
     re.DOTALL | re.IGNORECASE,
@@ -1330,6 +1399,7 @@ def strip_system_tags(text: str) -> str:
         return ""
     if "<" not in text:
         return stripped
+    text = _unwrap_injected(text)
     cleaned = _SYSTEM_TAG_BLOCK_RE.sub("", text)
     cleaned = _SYSTEM_TAG_LONE_RE.sub("", cleaned)
     return cleaned.strip()
@@ -1740,8 +1810,12 @@ def upsert_session_source(
     vm_process_name: str = "",
     meta: Optional[dict] = None,
     override_sources: Optional[set] = None,
+    entrypoint: str = "",
 ):
     """Upsert session source with project scope.
+
+    ``entrypoint`` (LAV-104) is fill-only like the other columns: the first value
+    seen for a session wins.
 
     ``override_sources`` (LAV-74): an optional set of stale source labels the
     caller is allowed to re-attribute to ``source``. The normal upsert never
@@ -1770,6 +1844,12 @@ def upsert_session_source(
                WHERE session_id = ? AND project_id = ?""",
             (source, client_version or None, process_name or None, vm_process_name or None, meta_json, session_id, project_id),
         )
+        if entrypoint:
+            conn.execute(
+                """UPDATE session_sources SET entrypoint = ?
+                   WHERE session_id = ? AND project_id = ? AND COALESCE(entrypoint, '') = ''""",
+                (str(entrypoint), session_id, project_id),
+            )
         if override_sources:
             overridable = tuple(s for s in override_sources if s and s != source)
             if overridable:
@@ -2652,6 +2732,53 @@ def process_codex_token_count(event: dict, session_ctx: dict, conn: sqlite3.Conn
 # INTERACTION UPDATE
 # ===========================================================================
 
+def derive_display(conn: sqlite3.Connection, session_id: str, project_id: int) -> str:
+    """The session's title text: its first user message that is not an injected
+    wrapper (LAV-66, LAV-91, LAV-104). Shared by update_interaction() and
+    `lav backfill titles`, so the parser and the backfill cannot disagree."""
+    # LAV-66: pick the first user text that is NOT purely a system wrapper
+    # (<local-command-caveat>, <ide_opened_file>, ...). Keep the first raw
+    # text as fallback so sessions made only of wrappers still get a display.
+    cursor = conn.execute("""
+        SELECT content FROM messages
+        WHERE session_id = ? AND project_id = ? AND type = 'user'
+        ORDER BY timestamp ASC LIMIT 30
+    """, (session_id, project_id))
+    raw_display = ""
+    fallback_display = ""
+    command_fallback = ""
+    for (raw_content,) in cursor.fetchall():
+        if not raw_content:
+            continue
+        texts = []
+        try:
+            content_data = json.loads(raw_content)
+            if isinstance(content_data, list):
+                texts = [item.get('text', '') for item in content_data
+                         if isinstance(item, dict) and item.get('type') == 'text']
+            elif isinstance(content_data, str):
+                texts = [content_data]
+        except (json.JSONDecodeError, TypeError):
+            texts = [raw_content]
+        for text in texts:
+            if not text:
+                continue
+            if not fallback_display:
+                fallback_display = text
+            if not command_fallback:
+                command_fallback = command_title(text)
+            cleaned = strip_system_tags(text)
+            if cleaned:
+                raw_display = cleaned
+                break
+        if raw_display:
+            break
+    if not raw_display:
+        raw_display = command_fallback or fallback_display
+
+    return raw_display
+
+
 def update_interaction(session_id: str, project_name: str, conn: sqlite3.Connection,
                        project_id: int, user_id: int, host_id: int,
                        summary: str = None, parent_session_id: str = None, agent_id: str = None,
@@ -2705,42 +2832,7 @@ def update_interaction(session_id: str, project_name: str, conn: sqlite3.Connect
         if not model and trow and trow[1]:
             model = trow[1]
 
-        # LAV-66: pick the first user text that is NOT purely a system wrapper
-        # (<local-command-caveat>, <ide_opened_file>, ...). Keep the first raw
-        # text as fallback so sessions made only of wrappers still get a display.
-        cursor = conn.execute("""
-            SELECT content FROM messages
-            WHERE session_id = ? AND project_id = ? AND type = 'user'
-            ORDER BY timestamp ASC LIMIT 10
-        """, (session_id, project_id))
-        raw_display = ""
-        fallback_display = ""
-        for (raw_content,) in cursor.fetchall():
-            if not raw_content:
-                continue
-            texts = []
-            try:
-                content_data = json.loads(raw_content)
-                if isinstance(content_data, list):
-                    texts = [item.get('text', '') for item in content_data
-                             if isinstance(item, dict) and item.get('type') == 'text']
-                elif isinstance(content_data, str):
-                    texts = [content_data]
-            except (json.JSONDecodeError, TypeError):
-                texts = [raw_content]
-            for text in texts:
-                if not text:
-                    continue
-                if not fallback_display:
-                    fallback_display = text
-                cleaned = strip_system_tags(text)
-                if cleaned:
-                    raw_display = cleaned
-                    break
-            if raw_display:
-                break
-        if not raw_display:
-            raw_display = fallback_display
+        raw_display = derive_display(conn, session_id, project_id)
 
         if not summary and raw_display:
             summary = smart_title(raw_display)
@@ -3212,6 +3304,7 @@ def parse_project(project_dir: Path, conn: sqlite3.Connection, full_reparse: boo
                 upsert_session_source(
                     conn, session_id, project_id, SOURCE_CLAUDE_CODE,
                     client_version=str(message.get("version", "") or ""),
+                    entrypoint=str(message.get("entrypoint", "") or ""),  # LAV-104
                 )
 
             process_message_content(message, conn, project_id, user_id, host_id)
@@ -4360,6 +4453,18 @@ def ingest_remote_sessions(conn: sqlite3.Connection, sessions: list,
                       AND source IN (?, ?) AND source <> ?
                 """, (client_source, session_id, project_id,
                       SOURCE_CODEX_CLI, SOURCE_CODEX_LOCAL, client_source))
+            # LAV-104: the raw origin signals travel with the session, fill-only.
+            # Without them the collector cannot tell a Codex guardian or a headless
+            # run from a person's session (only 49 of 137 guardians on prod had
+            # their marker: the ones Codex ran on prod itself).
+            if conv.get("client_entrypoint") or conv.get("client_meta_json"):
+                conn.execute("""
+                    UPDATE session_sources
+                    SET entrypoint = CASE WHEN COALESCE(entrypoint, '') = '' THEN ? ELSE entrypoint END,
+                        meta_json = COALESCE(meta_json, ?)
+                    WHERE session_id = ? AND project_id = ?
+                """, (conv.get("client_entrypoint") or "", conv.get("client_meta_json"),
+                      session_id, project_id))
         except sqlite3.OperationalError:
             raise
         except sqlite3.Error:

@@ -13,6 +13,9 @@ internal_docs/
 # Covers the canonical taxonomy.json + eval variants (e.g. taxonomy_v1.json).
 lav/taxonomy*.json
 !lav/taxonomy.example.json
+# and any backup of them (LAV-104: a .bak copy was pushed once).
+lav/taxonomy*.json.*
+!lav/taxonomy.example.json
 .vscode/
 build/
 *.egg-info/

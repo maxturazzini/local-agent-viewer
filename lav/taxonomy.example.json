@@ -89,5 +89,10 @@
     "user_aliases": ["Jane", "Jane Doe", "jdoe"],
     "communication_tools": ["mcp__gmail__search_*", "mcp__gmail__get_message", "mcp__calendar__list_events", "mcp__slack__list_messages"],
     "automated_prompt_prefixes": ["Run /daily-digest"]
+  },
+  "origin": {
+    "automated_prompt_prefixes": ["Run /weekly-report"],
+    "relayed_prompt_prefixes": ["You are the team chat assistant"],
+    "harness_prompt_prefixes": ["Review the proposed action"]
   }
 }

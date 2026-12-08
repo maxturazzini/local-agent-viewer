@@ -194,6 +194,9 @@ def get_interactions(
     end: Optional[str] = None,
     limit: int = 20,
     api_key: Optional[str] = None,
+    since: Optional[str] = None,
+    until: Optional[str] = None,
+    origin: Optional[str] = None,
 ) -> dict:
     """List interactions with optional filters.
 
@@ -201,15 +204,27 @@ def get_interactions(
         search: Full-text search in message content
         project: Filter by project name
         user: Filter by username
-        start: Start date (YYYY-MM-DD)
-        end: End date (YYYY-MM-DD)
+        start: Legacy alias of since
+        end: Legacy alias of until
         limit: Max results (default 20)
+        since: Sessions with activity from this point: YYYY-MM-DD, YYYY-MM, 7d,
+            today, yesterday or an ISO datetime (local time)
+        until: Activity up to this point, same forms; a day or month is included whole
+        origin: Comma-separated origin classes to keep: interactive, relayed,
+            automated, harness, unknown. Every row carries its `origin`.
         api_key: LEGACY, stdio only. Over HTTP leave it empty: the client sends the key in the Authorization header.
     """
     if not _check_read_api_key(api_key):
         return _READ_DENIED
 
-    from lav.queries import get_interactions_list, run_query
+    from lav.queries import get_interactions_list, run_query, parse_period_bound
+
+    try:
+        since_b = parse_period_bound(since or start)
+        until_b = parse_period_bound(until or end, end=True)
+    except ValueError as e:
+        return {"error": str(e)}
+    origins = [o.strip() for o in origin.split(",")] if origin else None
 
     conn = _get_read_connection()
     if not conn:
@@ -233,8 +248,9 @@ def get_interactions(
             project_id=project_id,
             user_id=user_id,
             search=search,
-            start_date=start,
-            end_date=end,
+            since=since_b,
+            until=until_b,
+            origins=origins,
             limit=limit,
             grouped=False,  # search must surface every session (incl. slaves), not collapse to masters
         )
@@ -277,6 +293,8 @@ def semantic_search(
     tags: Optional[str] = None,
     project: Optional[str] = None,
     api_key: Optional[str] = None,
+    since: Optional[str] = None,
+    until: Optional[str] = None,
 ) -> dict:
     """Semantic search in the indexed knowledge base (Qdrant).
 
@@ -287,9 +305,27 @@ def semantic_search(
         tags: Comma-separated tags to filter by
         project: Filter by project name
         api_key: LEGACY, stdio only. Over HTTP leave it empty: the client sends the key in the Authorization header.
+        since: Only sessions with activity from this point (same forms as get_interactions)
+        until: Only sessions with activity up to this point
     """
     if not _check_read_api_key(api_key):
         return _READ_DENIED
+
+    session_ids = None
+    if since or until:
+        from lav.queries import parse_period_bound, period_session_ids
+        try:
+            since_b = parse_period_bound(since)
+            until_b = parse_period_bound(until, end=True)
+        except ValueError as e:
+            return {"error": str(e)}
+        conn = _get_read_connection()
+        if not conn:
+            return {"error": "No database. Run sync first."}
+        try:
+            session_ids = period_session_ids(conn, since_b, until_b)
+        finally:
+            conn.close()
 
     try:
         store = _get_kb_store()
@@ -304,7 +340,8 @@ def semantic_search(
     if project:
         filters["project"] = project
 
-    results = store.search(query, limit=limit, filters=filters if filters else None)
+    results = store.search(query, limit=limit, filters=filters if filters else None,
+                           session_ids=session_ids)
     return {
         "query": query,
         "results": [
