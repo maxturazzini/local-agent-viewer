@@ -1602,8 +1602,10 @@ def _entities_connection(args):
     db_path = Path(args.db) if getattr(args, "db", None) else UNIFIED_DB_PATH
     if not db_path.exists():
         _die(f"No database at {db_path}. Run lav-parse first.")
-    conn = sqlite3.connect(str(db_path))
-    conn.execute("PRAGMA busy_timeout=5000")
+    conn = sqlite3.connect(str(db_path), timeout=60)
+    # Background batch: the build commits once per interaction, so it asks for the write lock
+    # again and again; wait for the parser or a pull (seconds) instead of aborting after 5 s.
+    conn.execute("PRAGMA busy_timeout=60000")
     return conn
 
 

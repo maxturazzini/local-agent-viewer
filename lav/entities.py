@@ -378,11 +378,12 @@ def build_mentions(conn, since: Optional[str] = None, until: Optional[str] = Non
         texts, first_user = _session_texts(msgs)
         automated = is_automated(first_user)
         stats["automated_interactions"] += int(automated)
+        sightings = extract_sightings(msgs)  # CPU only: done before the write lock is taken
         conn.execute("DELETE FROM entity_mentions WHERE session_id=? AND project_id=?", (session_id, project_id))
         conn.execute("DELETE FROM entity_sightings WHERE session_id=? AND project_id=?", (session_id, project_id))
         conn.executemany(
             "INSERT OR IGNORE INTO entity_sightings(session_id, project_id, address, domain, display_name, tool, seen_at) "
-            "VALUES (?,?,?,?,?,?,?)", [(session_id, project_id, *sg) for sg in extract_sightings(msgs)])
+            "VALUES (?,?,?,?,?,?,?)", [(session_id, project_id, *sg) for sg in sightings])
         for field, raw in (("people", people), ("clients", clients)):
             try:
                 names = json.loads(raw or "[]")
@@ -403,6 +404,8 @@ def build_mentions(conn, since: Optional[str] = None, until: Optional[str] = Non
                     "VALUES (?,?,?,?,?,?,?,?,?,?,?)",
                     (eid, session_id, project_id, root_session(session_id), field, name, inv,
                      min(stamps) if stamps else None, max(stamps) if stamps else None, model_used, _now()))
+        if not dry_run:
+            conn.commit()  # one interaction = one short write transaction (a dry run keeps one and rolls it back)
     # Relations first: they can create organizations, which the alias rules must see in the
     # same round, or the next round would propose new aliases on unchanged data.
     stats["relations"] = derive_relations(conn, commit=not dry_run)
@@ -604,6 +607,43 @@ def _address_matches(name: str, local: str) -> bool:
     return False
 
 
+def _address_index(persons: List[Tuple[int, str]]):
+    """Same question as _address_matches(), asked of every person at once.
+
+    entity_sightings holds every address ever seen (~140k rows, ~7k distinct local parts) and
+    there are a few thousand persons: calling _address_matches() for each pair was ~10^8 calls,
+    which is what made the build take 12 minutes. The persons are indexed once by the tokens that
+    function looks for; the returned callable answers a local part (memoized) with the sorted ids
+    of the persons it matches, exactly the ones _address_matches() would accept.
+    """
+    by_last: Dict[str, List[Tuple[int, str]]] = {}
+    by_flat: Dict[str, List[int]] = {}
+    for pid, name in persons:
+        words = [w for w in match_text(name).split() if len(w) >= 2]
+        if len(words) < 2:
+            continue
+        for first, last in ((words[0], words[-1]), (words[-1], words[0])):
+            if len(last) < 3:
+                continue
+            by_last.setdefault(last, []).append((pid, first))
+            if len(last) >= 4:
+                for flat in (first[0] + last, first + last, last + first):
+                    by_flat.setdefault(flat, []).append(pid)
+    memo: Dict[str, List[int]] = {}
+
+    def hits(local: str) -> List[int]:
+        if local not in memo:
+            lt = [t for t in re.split(r"[^a-z]+", local.lower()) if t]
+            found = {pid for t in set(lt) for pid, first in by_last.get(t, ())
+                     if first in lt or first[0] in lt}
+            if lt:
+                found.update(by_flat.get("".join(lt), ()))
+            memo[local] = sorted(found)
+        return memo[local]
+
+    return hits
+
+
 def _domain_label_key(domain: str) -> str:
     return name_key(domain.split(".")[0])
 
@@ -657,6 +697,9 @@ def derive_relations(conn, min_sessions: int = 1, commit: bool = True) -> Dict:
         by_display.setdefault(match_text(n), i)
     from lav.classifiers import sources
 
+    address_hits = _address_index(persons)
+    is_me: Dict[int, bool] = {}
+
     evidence: Dict[Tuple[int, str], Dict] = {}
     for addr, domain, display, session_id, seen_at in conn.execute(
             "SELECT address, domain, display_name, session_id, seen_at FROM entity_sightings"):
@@ -665,9 +708,11 @@ def derive_relations(conn, min_sessions: int = 1, commit: bool = True) -> Dict:
         if display and by_display.get(match_text(display)):
             hits = [(by_display[match_text(display)], "display_name")]
         else:
-            hits = [(i, "address") for i, n in persons if _address_matches(n, local)]
+            hits = [(i, "address") for i in address_hits(local)]
         for pid, how in hits:
-            if sources.is_user_alias(conn.execute("SELECT name FROM entities WHERE id=?", (pid,)).fetchone()[0]):
+            if pid not in is_me:
+                is_me[pid] = sources.is_user_alias(conn.execute("SELECT name FROM entities WHERE id=?", (pid,)).fetchone()[0])
+            if is_me[pid]:
                 continue
             e = evidence.setdefault((pid, domain), {"sessions": set(), "first": None, "last": None, "how": set(), "addr": set()})
             e["sessions"].add(session_id)
