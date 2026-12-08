@@ -63,8 +63,11 @@ LAV_MCP_HOST=0.0.0.0 LAV_MCP_PORT=8765 \
   ~/.local/bin/lav-mcp.sh
 ```
 
-When binding to `0.0.0.0`, **set `LAV_READ_API_KEY`** in your `.env` so read
-operations are not open to anyone on the network. See [docs/remote-mcp-server.md](../../docs/remote-mcp-server.md).
+When binding to `0.0.0.0`, restrict who can get in: `allowed_clients` in
+`config.json` (networks, not single hosts; the same list `lav-server` uses) and/or
+`LAV_READ_API_KEY` in your `.env`, which clients then send as
+`Authorization: Bearer <key>`. The startup line in `lav-mcp-err.log` shows which
+is active. See [docs/remote-mcp-server.md](../../docs/remote-mcp-server.md).
 
 ## Logs
 

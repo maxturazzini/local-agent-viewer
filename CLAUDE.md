@@ -122,7 +122,7 @@ Composite PK: `interactions(session_id, project_id)`. Append-only — records ar
 
 ### Server auth — there is none (LAV-86)
 
-`lav/server.py` has **no authentication**. `LAV_API_KEY` / `LAV_READ_API_KEY` are read by `lav/cli.py` and `lav/mcp_server.py` **only** — they never reach the HTTP server, so setting them does nothing for `:8764`. The server binds `0.0.0.0` for every role except `collector`, and `POST /api/sync` is an unauthenticated write. The only control is the optional `allowed_clients` list in `config.json` (per-machine, untracked): IPs or CIDRs matched against the **socket peer address**, on both GET and POST. **Empty = open**, which is the default and must stay that way (a shipped "deny" would break every existing install). Loopback is always allowed and not configurable. A malformed entry is skipped with a warning — and since an all-malformed list ends up empty, i.e. open, that warning is the only guard against a typo. Real addresses live in `config.json` and `internal_docs/`, **never** in the repo: the example configs use RFC 5737 placeholders.
+`lav/server.py` has **no authentication**. `LAV_API_KEY` / `LAV_READ_API_KEY` are read by `lav/cli.py` and `lav/mcp_server.py` **only** — they never reach the HTTP server, so setting them does nothing for `:8764` (`lav-mcp` over HTTP does check them, as a bearer: LAV-103). The server binds `0.0.0.0` for every role except `collector`, and `POST /api/sync` is an unauthenticated write. The only control is the optional `allowed_clients` list in `config.json` (per-machine, untracked): IPs or CIDRs matched against the **socket peer address**, on both GET and POST. **Empty = open**, which is the default and must stay that way (a shipped "deny" would break every existing install). Loopback is always allowed and not configurable. A malformed entry is skipped with a warning — and since an all-malformed list ends up empty, i.e. open, that warning is the only guard against a typo. Real addresses live in `config.json` and `internal_docs/`, **never** in the repo: the example configs use RFC 5737 placeholders.
 
 ### Server (`lav/server.py`)
 
@@ -147,7 +147,9 @@ argparse-based CLI (zero deps) exposing the same operations as the MCP server: `
 
 ### MCP Server (`lav/mcp_server.py`)
 
-FastMCP server with 9 tools (8 original + `manage_pricing`). Read tools use `LAV_READ_API_KEY` (optional). Write tools require `LAV_API_KEY`. The `lav` CLI is a faster alternative for terminal/Bash usage (no JSON-RPC overhead).
+FastMCP server with 9 tools (8 original + `manage_pricing`). Read tools use `LAV_READ_API_KEY` (optional; the write key also grants read). Write tools require `LAV_API_KEY` (unset = disabled). The `lav` CLI is a faster alternative for terminal/Bash usage (no JSON-RPC overhead).
+
+**Auth over HTTP** (LAV-103): the key travels in `Authorization: Bearer <key>`, read per call by `_bearer_token()`; the `api_key` tool argument is LEGACY (optional, last, still accepted, the only path on stdio) because it hands the key to the model and into the transcripts LAV indexes. `_HttpGuard` (ASGI, streamable-http only) checks first the socket peer against `config.json` `allowed_clients` (403), then, only when `LAV_READ_API_KEY` is set, the bearer (401). `allowed_clients` is parsed by `config.parse_allowed_clients()` / `config.client_allowed()`, shared with `lav-server`: one rule for both listeners. On prod-host `lav-mcp` runs as LaunchAgent `com.aimax.lav-mcp` on port **8768** (8765 belongs to another service there); agent nodes point their client at it instead of a local stdio server, which would read the agent's partial DB. Full reference: [docs/remote-mcp-server.md](docs/remote-mcp-server.md).
 
 ### Frontend (`lav/static/`)
 

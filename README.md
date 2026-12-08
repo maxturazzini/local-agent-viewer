@@ -385,40 +385,37 @@ lav-mcp
 }
 ```
 
-Write tools require `LAV_API_KEY`. Read tools require `LAV_READ_API_KEY` if set on the server — if not set, read access is open. Both keys are defined in `.env` and passed to MCP clients via config.
+Write tools require `LAV_API_KEY`; with it unset they are disabled. Read tools require `LAV_READ_API_KEY` if set on the server (the write key works too); with it unset, read access is open. Over stdio the key travels in the `api_key` tool argument, a legacy path that hands the key to the model: for anything beyond a local, open setup prefer the HTTP transport below, where the key travels in a header.
 
 #### Remote MCP server (HTTP transport)
 
-By default `lav-mcp` runs in **stdio** mode (in-process, local clients only). To consume the same tools from a different machine — without ssh-stdio tunnels — switch to the **streamable-http** transport:
+By default `lav-mcp` runs in **stdio** mode (in-process, local clients only). To consume the same tools from a different machine, typically the collector's full database from an agent machine, switch to the **streamable-http** transport:
 
 ```bash
-LAV_MCP_TRANSPORT=streamable-http LAV_MCP_PORT=8765 lav-mcp
-# Listens on http://127.0.0.1:8765/mcp by default (loopback).
-# Set LAV_MCP_HOST=0.0.0.0 to expose on LAN/VPN.
+LAV_MCP_TRANSPORT=streamable-http LAV_MCP_HOST=0.0.0.0 LAV_MCP_PORT=8768 lav-mcp
+# Default: http://127.0.0.1:8765/mcp (loopback only).
 ```
 
 | Env var | Default | Purpose |
 |---------|---------|---------|
 | `LAV_MCP_TRANSPORT` | `stdio` | Set to `streamable-http` to enable the HTTP server |
-| `LAV_MCP_HOST` | `127.0.0.1` | Bind address (use `0.0.0.0` for LAN/VPN) |
+| `LAV_MCP_HOST` | `127.0.0.1` | Bind address (use `0.0.0.0` for LAN/VPN, with `allowed_clients`) |
 | `LAV_MCP_PORT` | `8765` | HTTP port |
 
-**Client config** (Claude Desktop / Claude Code) via `mcp-remote`:
+**Access** is controlled in two layers, both optional:
+- **Network**: the `allowed_clients` list in `config.json`, the same one `lav-server` uses (empty = open, loopback always allowed). Others get `403`.
+- **Key**: the client sends `Authorization: Bearer <key>`. With `LAV_READ_API_KEY` set, a request without a valid key (read or write) gets `401`; write tools additionally need `LAV_API_KEY`. The `api_key` tool argument still works, for backward compatibility only.
 
-```json
-{
-  "mcpServers": {
-    "local-agent-viewer": {
-      "command": "npx",
-      "args": ["-y", "mcp-remote", "http://<host>:8765/mcp"]
-    }
-  }
-}
+**Client config** (Claude Code):
+
+```bash
+claude mcp add --scope user --transport http local-agent-viewer \
+  http://<host>:8768/mcp --header 'Authorization: Bearer ${LAV_READ_API_KEY}'
 ```
 
-API keys are passed as tool arguments (field `api_key`), not as HTTP headers — the client reads them from local env and includes them in the MCP request payload.
+The single quotes keep `${LAV_READ_API_KEY}` literal: Claude Code expands it from its environment at connect time, so the key never lands in the config file.
 
-**Security**: when `LAV_MCP_HOST=0.0.0.0`, always set `LAV_READ_API_KEY` in your `.env` so read access is not open to the network. The transport itself is unencrypted (no TLS) — keep the port behind a VPN or trusted LAN.
+**Security**: the transport is plain HTTP (no TLS). Keep the port behind Tailscale or a trusted LAN, and when binding beyond loopback set `allowed_clients`, `LAV_READ_API_KEY`, or both.
 
 For LaunchAgent / systemd templates and installation, see [utils/services/README.md](utils/services/README.md). Full reference: [docs/remote-mcp-server.md](docs/remote-mcp-server.md).
 

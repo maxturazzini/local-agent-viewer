@@ -11,7 +11,6 @@ import lav  # noqa: F401 — triggers .env loading
 
 import getpass
 import io
-import ipaddress
 import json
 import socket
 import sqlite3
@@ -121,25 +120,13 @@ _ALLOWED_NETWORKS = None
 def _allowed_client_networks():
     """config.json `allowed_clients` -> list of ip_network, memoised.
 
-    Accepts bare addresses ("100.79.52.27") and CIDR ("192.168.1.0/24");
-    `strict=False` is what lets a bare host address through as a /32.
-
-    A malformed entry is SKIPPED WITH A WARNING rather than ignored silently or
-    treated as deny-all: a typo must not quietly widen access, and it must not
-    lock the machine out either. If every entry is malformed the list ends up
-    empty, which means open — so the warning is the only thing standing between
-    a typo and an unrestricted server, and it is printed loudly at startup.
+    Parsing (and the warning on a malformed entry) lives in
+    config.parse_allowed_clients(), shared with lav-mcp (LAV-103).
     """
     global _ALLOWED_NETWORKS
     if _ALLOWED_NETWORKS is None:
-        nets = []
-        for entry in _runtime_config.get("allowed_clients") or []:
-            try:
-                nets.append(ipaddress.ip_network(str(entry).strip(), strict=False))
-            except ValueError:
-                print(f"[server] WARNING: allowed_clients entry {entry!r} is not a "
-                      f"valid IP or CIDR — IGNORED")
-        _ALLOWED_NETWORKS = nets
+        _ALLOWED_NETWORKS = config.parse_allowed_clients(
+            _runtime_config.get("allowed_clients"), who="server")
     return _ALLOWED_NETWORKS
 
 # Lazy-loaded Qdrant components
@@ -528,15 +515,11 @@ class APIHandler(SimpleHTTPRequestHandler):
         parser's notify hook and a local browser must never be able to lock
         themselves out of their own machine by a typo in config.json.
         """
-        if not _allowed_client_networks():
-            return True
         try:
-            peer = ipaddress.ip_address(self.client_address[0])
-        except (ValueError, IndexError, TypeError):
-            return False        # unparseable peer: fail closed
-        if peer.is_loopback:
-            return True
-        return any(peer in net for net in _allowed_client_networks())
+            peer = self.client_address[0]
+        except (IndexError, TypeError):
+            peer = ""           # unparseable peer: client_allowed fails closed
+        return config.client_allowed(peer, _allowed_client_networks())
 
     def _reject_client(self):
         # 403 rather than a silent socket close: this is a private tool on a

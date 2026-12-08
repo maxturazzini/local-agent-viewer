@@ -174,6 +174,53 @@ def load_runtime_config() -> dict:
         return defaults
 
 
+def parse_allowed_clients(entries, who: str = "server") -> list:
+    """config.json `allowed_clients` -> list of ip_network.
+
+    Shared by lav-server and lav-mcp (LAV-103), so the two listeners can never
+    read the same list two different ways.
+
+    Accepts bare addresses ("100.79.52.27") and CIDR ("192.168.1.0/24");
+    `strict=False` is what lets a bare host address through as a /32.
+
+    A malformed entry is SKIPPED WITH A WARNING rather than ignored silently or
+    treated as deny-all: a typo must not quietly widen access, and it must not
+    lock the machine out either. If every entry is malformed the list ends up
+    empty, which means open — so the warning is the only thing standing between
+    a typo and an unrestricted listener.
+    """
+    import ipaddress
+    nets = []
+    for entry in entries or []:
+        try:
+            nets.append(ipaddress.ip_network(str(entry).strip(), strict=False))
+        except ValueError:
+            print(f"[{who}] WARNING: allowed_clients entry {entry!r} is not a "
+                  f"valid IP or CIDR — IGNORED")
+    return nets
+
+
+def client_allowed(peer: str, networks: list) -> bool:
+    """Peer-address check against parse_allowed_clients() output.
+
+    Empty list = open (the historical default). Loopback is ALWAYS allowed and
+    not configurable, so a typo in config.json can never lock a machine out of
+    its own listener. An unparseable peer fails closed. `peer` must be the
+    SOCKET peer address, never a header: X-Forwarded-For is attacker-controlled
+    and there is no reverse proxy in front of LAV to make it trustworthy.
+    """
+    if not networks:
+        return True
+    import ipaddress
+    try:
+        addr = ipaddress.ip_address(peer)
+    except (ValueError, TypeError):
+        return False
+    if addr.is_loopback:
+        return True
+    return any(addr in net for net in networks)
+
+
 # ===========================================================================
 # SERVER
 # ===========================================================================

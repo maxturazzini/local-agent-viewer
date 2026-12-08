@@ -63,7 +63,7 @@ conditional step:
 | Only `lav/static/**` | Nothing — browser hard refresh (static files re-read each request) |
 | `pyproject.toml` (e.g. new `console_scripts`) | `pip install -e .` in the prod venv |
 | Any `lav/*.py` (server code) | Restart: `kill $(pgrep -f "python.*-m lav.server")` — KeepAlive auto-restarts. The wrapper bash + tee don't need killing. **Note**: `pgrep -f lav-server` matches only the wrapper; use `python.*lav.server`. |
-| `lav/mcp_server.py` | Also restart `lav-mcp` (`pgrep -f "lav-venv/bin/lav-mcp"`) — this drops live MCP client connections |
+| `lav/mcp_server.py`, `lav/config.py` | Also restart the HTTP `lav-mcp`: `launchctl kickstart -k gui/$(id -u)/com.aimax.lav-mcp`. It drops live MCP client connections. Do **not** `pkill -f lav-mcp`: every Claude session with a stdio `lav-mcp` runs a process with the same command line |
 | `pyproject.toml` version bump | Tag the release after push |
 | Endpoints the collector calls on the agent (`/api/manifest`, `/api/export*`) | Update and restart the **agent first**: a 404 on the manifest makes the reconcile report an error |
 | New wrapper or plist in `utils/services/` | Copy it and reload the LaunchAgent: `git pull` does not touch `~/.local/bin` or `~/Library/LaunchAgents` |
@@ -75,11 +75,12 @@ On the `prod-host` machine:
 - **venv**: `~/.local/lav-venv/`
 - **LaunchAgents**: a KeepAlive server, a parser (every 15 min), a classifier
   (hourly, incremental — the only automatic classification; LAV-73), a reconcile
-  (hourly tick, at most one completed run per day; LAV-98), and an MCP
-  server (if streamable-http is enabled). See
+  (hourly tick, at most one completed run per day; LAV-98), and the MCP
+  server in streamable-http (`com.aimax.lav-mcp`, LAV-103), which agent machines
+  use instead of a local stdio `lav-mcp` reading their partial DB. See
   [utils/services/README.md](../utils/services/README.md) for the plist templates.
 - **Wrapper scripts**: `~/.local/bin/lav-server.sh`, `~/.local/bin/lav-parser.sh`,
-  `~/.local/bin/lav-classify.sh`, `~/.local/bin/lav-reconcile.sh`
+  `~/.local/bin/lav-classify.sh`, `~/.local/bin/lav-reconcile.sh`, `~/.local/bin/lav-mcp.sh`
 
 ## Canonical hostname
 

@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+LAV-103: `lav-mcp` over HTTP takes its key from the `Authorization: Bearer` header and filters clients by network, so an agent machine can use the collector's MCP instead of a local stdio server on its partial DB.
+- **Why**: on the dev node the stdio MCP read the agent DB (no sessions from the other node, classification stopped in July, a 24 KB local Qdrant). And the only way to pass a key was the `api_key` tool argument, which the model writes and which ends up in the transcripts LAV itself indexes.
+- **Keys**: unchanged levels, the same two env vars as the CLI. `LAV_READ_API_KEY` unset = reads open; `LAV_API_KEY` unset = writes disabled. New: the write key also grants read, and comparisons are constant-time.
+- **Header**: over HTTP the key travels as `Authorization: Bearer <key>`. With `LAV_READ_API_KEY` set, a request without a valid read or write key gets `401` before any tool runs; write tools still need the write key.
+- **Legacy argument kept**: every tool still accepts `api_key`, now optional and last (write tools had it required and first; MCP calls are by name, so the order does not matter to clients). It is the only path on stdio, where nothing else changes.
+- **Network**: `allowed_clients` from `config.json` applies to `lav-mcp` too, through the same parser as `lav-server` (`config.parse_allowed_clients()` / `config.client_allowed()`, moved out of `server.py`, behavior unchanged): empty = open, loopback always allowed, `403` otherwise.
+- **Startup line** on stderr with bind address, allowlist and the two levels, plus a warning when listening beyond loopback with neither an allowlist nor a read key.
+- **Deploy**: prod-host runs `lav-mcp` as LaunchAgent `com.aimax.lav-mcp` on port 8768 (8765 is taken there by another service); the dev node's Claude Code points at it with `--header 'Authorization: Bearer ${LAV_READ_API_KEY}'`. `server.py` changed too: restart `lav-server` on both nodes.
+
 LAV-102: the scheduled incremental parse took 9-14 minutes per run for 20-30 new messages; now a few seconds.
 - **Symptom**: on the dev node `lav-parse` held one core at 100% for 9-14 min every ~25 min, night included. "Total messages: ~266k" in the log was the count re-processed per run, not the DB total (~1.06M).
 - **Cause** (cProfile, 547 s): `update_interaction` 420 s, 9,893 calls at 42 ms: no (session_id, project_id) index on `token_usage` (206k miniMe rows scanned per session), `file_operations`, `skill_invocations`, `subagent_invocations`. `resolve_agent_parents` 80 s: two `LIKE` scans over every message of every project. The multiplier: all 9,577 `agent-*.jsonl` files (2.2 GB) were re-read every run, because they bypass the watermark, so ~9.9k sessions were re-aggregated each time. Reading the files was only ~16 s.

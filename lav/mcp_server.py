@@ -16,17 +16,24 @@ Tools (write, require LAV_API_KEY):
   - kb_remove: remove interaction from Qdrant
   - kb_update_tags: update tags without re-embedding
   - sync: trigger data re-parse
+
+Auth (LAV-103): the key travels in the HTTP `Authorization: Bearer <key>`
+header. The `api_key` tool argument is kept for backward compatibility only.
+Modes and the HTTP guard are documented in docs/remote-mcp-server.md.
 """
 
+import hmac
 import json
 import os
 import sqlite3
+import sys
 import threading
 from pathlib import Path
 from typing import Optional
 
 import lav  # noqa: F401 — triggers .env loading
 from fastmcp import FastMCP
+from lav import config
 from lav.config import UNIFIED_DB_PATH, QDRANT_DATA_DIR, QDRANT_COLLECTION, QDRANT_URL
 
 # Lazy imports to avoid loading heavy deps at startup.
@@ -64,23 +71,106 @@ def _get_kb_store():
     return _kb_store
 
 
-def _check_api_key(api_key: str) -> bool:
-    """Validate api_key against LAV_API_KEY env var (write operations)."""
-    expected = os.environ.get("LAV_API_KEY", "")
-    if not expected:
+# ── Auth (LAV-103) ──────────────────────────────────────────
+#
+# Two levels, two env vars, the same ones the `lav` CLI reads:
+#   LAV_READ_API_KEY  unset = read tools open; set = a key is required
+#   LAV_API_KEY       unset = write tools disabled; set = this key is required
+# The write key also grants read: whoever may write may read.
+#
+# Where the key comes from, in order:
+#   1. HTTP `Authorization: Bearer <key>` — the supported way. The client
+#      sends it on every request; the model never sees it.
+#   2. the `api_key` tool argument — LEGACY, kept so existing callers do not
+#      break. It puts the key in the model's hands and in every transcript
+#      LAV itself indexes, so new clients must not use it.
+# On stdio there are no headers, so only (2) applies, exactly as before.
+
+def _bearer_token() -> str:
+    """Bearer token of the current HTTP request; '' on stdio or with no header."""
+    from fastmcp.server.dependencies import get_http_headers
+    header = get_http_headers(include={"authorization"}).get("authorization", "")
+    scheme, _, token = header.partition(" ")
+    return token.strip() if scheme.lower() == "bearer" else ""
+
+
+def _key_matches(candidate: Optional[str], expected: str) -> bool:
+    """Constant-time comparison; an empty candidate or expected never matches."""
+    if not candidate or not expected:
         return False
-    return api_key == expected
+    return hmac.compare_digest(candidate.encode(), expected.encode())
+
+
+def _check_api_key(api_key: Optional[str] = None) -> bool:
+    """Write level: bearer or legacy api_key must equal LAV_API_KEY.
+
+    LAV_API_KEY unset = write tools disabled (unchanged since the first version).
+    """
+    expected = os.environ.get("LAV_API_KEY", "")
+    return any(_key_matches(c, expected) for c in (_bearer_token(), api_key))
 
 
 def _check_read_api_key(api_key: Optional[str] = None) -> bool:
-    """Validate api_key against LAV_READ_API_KEY env var (read operations).
-
-    If LAV_READ_API_KEY is not set, read access is open (backwards compatible).
+    """Read level: open when LAV_READ_API_KEY is unset (backwards compatible),
+    otherwise bearer or legacy api_key must equal the read key or the write key.
     """
-    expected = os.environ.get("LAV_READ_API_KEY", "")
-    if not expected:
+    read_key = os.environ.get("LAV_READ_API_KEY", "")
+    if not read_key:
         return True
-    return api_key == expected
+    write_key = os.environ.get("LAV_API_KEY", "")
+    return any(_key_matches(c, k)
+               for c in (_bearer_token(), api_key)
+               for k in (read_key, write_key))
+
+
+_READ_DENIED = {"error": "Invalid or missing key (LAV_READ_API_KEY): send it as "
+                         "'Authorization: Bearer <key>' (HTTP) or api_key (stdio, legacy)"}
+_WRITE_DENIED = {"error": "Invalid or missing key (LAV_API_KEY): send it as "
+                          "'Authorization: Bearer <key>' (HTTP) or api_key (stdio, legacy)"}
+
+class _HttpGuard:
+    """ASGI guard in front of the streamable-http app (LAV-103).
+
+    1. Peer allowlist: config.json `allowed_clients`, the same list and the
+       same rule as lav-server (config.client_allowed: empty = open, loopback
+       always passes). Not allowed -> 403.
+    2. Bearer: only when LAV_READ_API_KEY is set, i.e. when reads are not open.
+       Every request must carry the read key or the write key -> else 401.
+       With LAV_READ_API_KEY unset nothing is checked here, and write tools
+       still check their key per call.
+
+    Checks the SOCKET peer (ASGI scope["client"]), never a forwarded header.
+    """
+
+    def __init__(self, app, networks):
+        self.app = app
+        self.networks = networks
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http":
+            return await self.app(scope, receive, send)
+        peer = (scope.get("client") or ("",))[0]
+        if not config.client_allowed(peer, self.networks):
+            print(f"[lav-mcp] denied {peer} (not in allowed_clients)", file=sys.stderr)
+            return await self._reply(send, 403, b"Client address not allowed")
+        read_key = os.environ.get("LAV_READ_API_KEY", "")
+        if read_key:
+            header = dict(scope.get("headers") or []).get(b"authorization", b"").decode("latin-1")
+            scheme, _, token = header.partition(" ")
+            token = token.strip() if scheme.lower() == "bearer" else ""
+            write_key = os.environ.get("LAV_API_KEY", "")
+            if not (_key_matches(token, read_key) or _key_matches(token, write_key)):
+                return await self._reply(send, 401, b"Missing or invalid bearer token",
+                                         [(b"www-authenticate", b'Bearer realm="lav-mcp"')])
+        return await self.app(scope, receive, send)
+
+    @staticmethod
+    async def _reply(send, status, body, extra_headers=()):
+        await send({"type": "http.response.start", "status": status,
+                    "headers": [(b"content-type", b"text/plain; charset=utf-8"),
+                                (b"content-length", str(len(body)).encode()),
+                                *extra_headers]})
+        await send({"type": "http.response.body", "body": body})
 
 
 # ── MCP Server ──────────────────────────────────────────────
@@ -114,10 +204,10 @@ def get_interactions(
         start: Start date (YYYY-MM-DD)
         end: End date (YYYY-MM-DD)
         limit: Max results (default 20)
-        api_key: LAV_READ_API_KEY (required if set on server)
+        api_key: LEGACY, stdio only. Over HTTP leave it empty: the client sends the key in the Authorization header.
     """
     if not _check_read_api_key(api_key):
-        return {"error": "Invalid or missing api_key (LAV_READ_API_KEY)"}
+        return _READ_DENIED
 
     from lav.queries import get_interactions_list, run_query
 
@@ -159,10 +249,10 @@ def get_interaction_details(session_id: str, api_key: Optional[str] = None) -> d
 
     Args:
         session_id: The interaction session UUID
-        api_key: LAV_READ_API_KEY (required if set on server)
+        api_key: LEGACY, stdio only. Over HTTP leave it empty: the client sends the key in the Authorization header.
     """
     if not _check_read_api_key(api_key):
-        return {"error": "Invalid or missing api_key (LAV_READ_API_KEY)"}
+        return _READ_DENIED
 
     from lav.queries import get_interaction_detail
 
@@ -196,10 +286,10 @@ def semantic_search(
         classification: Filter by type (development, meeting, analysis, brainstorm, support, learning)
         tags: Comma-separated tags to filter by
         project: Filter by project name
-        api_key: LAV_READ_API_KEY (required if set on server)
+        api_key: LEGACY, stdio only. Over HTTP leave it empty: the client sends the key in the Authorization header.
     """
     if not _check_read_api_key(api_key):
-        return {"error": "Invalid or missing api_key (LAV_READ_API_KEY)"}
+        return _READ_DENIED
 
     try:
         store = _get_kb_store()
@@ -227,23 +317,23 @@ def semantic_search(
 
 @mcp.tool()
 def sync(
-    api_key: str,
     scope: str = "all",
     project: Optional[str] = None,
     source: Optional[str] = None,
     full_reparse: bool = False,
+    api_key: Optional[str] = None,
 ) -> dict:
     """Trigger data sync/re-parse. Requires API key.
 
     Args:
-        api_key: LAV_API_KEY for authorization
         scope: Sync scope - "all", "project", or "source"
         project: Project name (required when scope="project")
         source: Source type (required when scope="source"): claude_code, codex_cli, cowork_desktop
         full_reparse: If true, re-parse all files (not just new ones)
+        api_key: LEGACY, stdio only. Over HTTP leave it empty: the client sends the key in the Authorization header.
     """
     if not _check_api_key(api_key):
-        return {"error": "Invalid or missing api_key"}
+        return _WRITE_DENIED
 
     # Import sync_data from server module
     from lav.server import sync_data
@@ -259,10 +349,10 @@ def sync(
 
 @mcp.tool()
 def kb_index(
-    api_key: str,
     session_id: str,
     tags: Optional[str] = None,
     pre_metadata: Optional[str] = None,
+    api_key: Optional[str] = None,
 ) -> dict:
     """Index an interaction into the semantic knowledge base (Qdrant).
 
@@ -270,15 +360,15 @@ def kb_index(
     (or uses pre-computed metadata), embeds the content, and stores in Qdrant.
 
     Args:
-        api_key: LAV_API_KEY for authorization
         session_id: The interaction session UUID to index
         tags: Optional comma-separated tags (e.g. "importante,cliente-coop")
         pre_metadata: Optional JSON string with pre-computed metadata
             (keys: summary, classification, topics, people, clients).
             If provided, skips Haiku auto-tagging.
+        api_key: LEGACY, stdio only. Over HTTP leave it empty: the client sends the key in the Authorization header.
     """
     if not _check_api_key(api_key):
-        return {"error": "Invalid or missing api_key"}
+        return _WRITE_DENIED
 
     try:
         store = _get_kb_store()
@@ -332,17 +422,17 @@ def kb_index(
 
 @mcp.tool()
 def kb_remove(
-    api_key: str,
     session_id: str,
+    api_key: Optional[str] = None,
 ) -> dict:
     """Remove an interaction from the semantic knowledge base (Qdrant).
 
     Args:
-        api_key: LAV_API_KEY for authorization
         session_id: The interaction session UUID to remove
+        api_key: LEGACY, stdio only. Over HTTP leave it empty: the client sends the key in the Authorization header.
     """
     if not _check_api_key(api_key):
-        return {"error": "Invalid or missing api_key"}
+        return _WRITE_DENIED
 
     try:
         store = _get_kb_store()
@@ -362,10 +452,10 @@ def kb_status(
 
     Args:
         session_id: The interaction session UUID to check
-        api_key: LAV_READ_API_KEY (required if set on server)
+        api_key: LEGACY, stdio only. Over HTTP leave it empty: the client sends the key in the Authorization header.
     """
     if not _check_read_api_key(api_key):
-        return {"error": "Invalid or missing api_key (LAV_READ_API_KEY)"}
+        return _READ_DENIED
 
     try:
         store = _get_kb_store()
@@ -384,19 +474,19 @@ def kb_status(
 
 @mcp.tool()
 def kb_update_tags(
-    api_key: str,
     session_id: str,
     tags: str,
+    api_key: Optional[str] = None,
 ) -> dict:
     """Update tags on an indexed interaction without re-embedding.
 
     Args:
-        api_key: LAV_API_KEY for authorization
         session_id: The interaction session UUID
         tags: Comma-separated tags (replaces existing tags)
+        api_key: LEGACY, stdio only. Over HTTP leave it empty: the client sends the key in the Authorization header.
     """
     if not _check_api_key(api_key):
-        return {"error": "Invalid or missing api_key"}
+        return _WRITE_DENIED
 
     try:
         store = _get_kb_store()
@@ -439,7 +529,7 @@ def manage_pricing(
 
     Args:
         action: "list" (read), "add" (write), or "lookup" (returns prompt for web search)
-        api_key: LAV_READ_API_KEY for list/lookup, LAV_API_KEY for add
+        api_key: LEGACY, stdio only. Over HTTP leave it empty: the client sends the key in the Authorization header.
         model: Model name (required for add and lookup)
         provider: Provider name (anthropic, openai, etc.)
         input_price_per_mtok: Input price per 1M tokens (required for add)
@@ -459,7 +549,7 @@ def manage_pricing(
     """
     if action == "list":
         if not _check_read_api_key(api_key):
-            return {"error": "Invalid or missing api_key (LAV_READ_API_KEY)"}
+            return _READ_DENIED
         conn = _get_read_connection()
         if not conn:
             return {"error": "No database. Run sync first."}
@@ -471,7 +561,7 @@ def manage_pricing(
 
     elif action == "add":
         if not _check_api_key(api_key):
-            return {"error": "Invalid or missing api_key"}
+            return _WRITE_DENIED
         if not model or input_price_per_mtok is None or output_price_per_mtok is None or not from_date:
             return {"error": "model, input_price_per_mtok, output_price_per_mtok, and from_date are required"}
         conn = sqlite3.connect(str(UNIFIED_DB_PATH))
@@ -493,7 +583,7 @@ def manage_pricing(
 
     elif action == "lookup":
         if not _check_read_api_key(api_key):
-            return {"error": "Invalid or missing api_key (LAV_READ_API_KEY)"}
+            return _READ_DENIED
         if not model:
             return {"error": "model is required for lookup"}
         provider_str = f" ({provider})" if provider else ""
@@ -525,9 +615,26 @@ def manage_pricing(
 def main():
     transport = os.getenv("LAV_MCP_TRANSPORT", "stdio").lower()
     if transport in ("streamable-http", "http"):
+        from starlette.middleware import Middleware
         host = os.getenv("LAV_MCP_HOST", "127.0.0.1")
         port = int(os.getenv("LAV_MCP_PORT", "8765"))
-        mcp.run(transport="streamable-http", host=host, port=port)
+        networks = config.parse_allowed_clients(
+            config.load_runtime_config().get("allowed_clients"), who="lav-mcp")
+        read_auth = bool(os.environ.get("LAV_READ_API_KEY"))
+        write_on = bool(os.environ.get("LAV_API_KEY"))
+        # One line at startup saying who can get in: the guard is the only
+        # control on this port, and an open mode must never be a surprise.
+        print(f"[lav-mcp] http://{host}:{port}/mcp  "
+              f"allowed_clients={[str(n) for n in networks] or 'ANY'} (+loopback)  "
+              f"read={'bearer required' if read_auth else 'OPEN'}  "
+              f"write={'bearer required' if write_on else 'disabled'}",
+              file=sys.stderr)
+        if host not in ("127.0.0.1", "localhost", "::1") and not networks and not read_auth:
+            print("[lav-mcp] WARNING: listening beyond loopback with no allowed_clients "
+                  "and no LAV_READ_API_KEY: every interaction is readable by anyone "
+                  "who can reach this port", file=sys.stderr)
+        mcp.run(transport="streamable-http", host=host, port=port,
+                middleware=[Middleware(_HttpGuard, networks=networks)])
     else:
         mcp.run()
 
