@@ -669,7 +669,75 @@ def cmd_backfill(args):
         return cmd_backfill_origin(args)
     if args.backfill_command == "cache-ttl":
         return cmd_backfill_cache_ttl(args)
+    if args.backfill_command == "codex-roles":
+        return cmd_backfill_codex_roles(args)
     _die(f"Unknown backfill subcommand '{args.backfill_command}'.")
+
+
+def cmd_backfill_codex_roles(args):
+    """LAV-109: retype Codex "developer" messages stored as "user" before LAV-109.
+
+    The role is not in the DB (content is text only), so this re-reads the rollouts
+    still on disk, plain and zstd-compressed, recomputes each developer message's
+    uuid (codex_message_uuid, the parser's own) and retypes the matching rows. The
+    collector holds the agent's rows but not its rollouts: --dump-map on the agent,
+    copy the file, --map on the collector. Then `lav backfill titles` re-derives the
+    titles from the retyped messages, on every node.
+    """
+    from lav.config import get_codex_sessions_dirs
+    from lav.parsers.jsonl import (MESSAGE_TYPE_DEVELOPER, codex_message_uuid, codex_rollout_files,
+                                   init_db, iter_codex_rollout, zstd_unavailable_files)
+
+    db_path = Path(args.db).expanduser() if args.db else UNIFIED_DB_PATH
+    t0 = time.time()
+    files = codex_rollout_files(get_codex_sessions_dirs(), include_compressed=True)
+    uuids = set()
+    for path in files:
+        for event in iter_codex_rollout(path):
+            payload = event.get("payload")
+            if (event.get("type") == "response_item" and isinstance(payload, dict)
+                    and payload.get("type") == "message"
+                    and payload.get("role") == MESSAGE_TYPE_DEVELOPER):
+                uuids.add(codex_message_uuid(event.get("timestamp", ""), payload))
+    from_rollouts = len(uuids)
+    for path in args.map or []:
+        uuids.update(json.loads(Path(path).expanduser().read_text()).get("developer_uuids") or [])
+    if args.dump_map:
+        Path(args.dump_map).expanduser().write_text(json.dumps({"developer_uuids": sorted(uuids)}))
+
+    conn = init_db(db_path)
+    try:
+        conn.execute("CREATE TEMP TABLE IF NOT EXISTS lav109_dev (uuid TEXT PRIMARY KEY)")
+        conn.execute("DELETE FROM lav109_dev")
+        conn.executemany("INSERT OR IGNORE INTO lav109_dev (uuid) VALUES (?)", [(u,) for u in uuids])
+        where = ("type = 'user' AND session_id LIKE 'codex:%' "
+                 "AND uuid IN (SELECT uuid FROM lav109_dev)")
+        todo_rows, todo_sessions = conn.execute(
+            f"SELECT COUNT(*), COUNT(DISTINCT session_id) FROM messages WHERE {where}").fetchone()
+        if not args.dry_run and todo_rows:
+            conn.execute(f"UPDATE messages SET type = ? WHERE {where}", (MESSAGE_TYPE_DEVELOPER,))
+        conn.commit()
+        typed = conn.execute(
+            "SELECT COUNT(*) FROM messages WHERE type = ? AND session_id LIKE 'codex:%'",
+            (MESSAGE_TYPE_DEVELOPER,)).fetchone()[0]
+    finally:
+        conn.close()
+    result = {
+        "status": "DRY-RUN" if args.dry_run else "APPLIED",
+        "rollouts_read": len(files),
+        "rollouts_skipped_no_zstd": zstd_unavailable_files(),
+        "developer_messages_in_rollouts": from_rollouts,
+        "developer_uuids_total": len(uuids),
+        "rows_retyped": todo_rows,
+        "sessions_touched": todo_sessions,
+        "developer_rows_now": typed,
+        "next": "lav backfill titles",
+        "seconds": round(time.time() - t0, 1),
+    }
+    if args.format == "brief":
+        print(" ".join(f"{k}={v}" for k, v in result.items()))
+    else:
+        _output(result, args.format)
 
 
 # LAV-83. Contract with lav/parsers/claude_ai.py:_render_content_block, which
@@ -1899,6 +1967,22 @@ def build_parser():
     p_bf_or.add_argument("--dry-run", action="store_true", help="Report only, write nothing")
     _add_format_arg(p_bf_or)
     p_bf_or.set_defaults(func=cmd_backfill)
+
+    p_bf_cr = bf_sub.add_parser(
+        "codex-roles",
+        help="LAV-109: retype Codex developer messages stored as user before LAV-109",
+        description="Re-reads the Codex rollouts still on disk (plain and .jsonl.zst; a .zst "
+                    "needs the zstandard module or the zstd command) and retypes their role "
+                    "\"developer\" messages from user to developer. Run it on each node; the "
+                    "collector has no agent rollouts: --dump-map on the agent, copy the file, "
+                    "--map on the collector. Then run `lav backfill titles`.",
+    )
+    p_bf_cr.add_argument("--db", help=f"SQLite DB path (default: {UNIFIED_DB_PATH})")
+    p_bf_cr.add_argument("--map", action="append", help="JSON from another node's --dump-map. Repeatable")
+    p_bf_cr.add_argument("--dump-map", dest="dump_map", help="Write this node's developer uuids to FILE")
+    p_bf_cr.add_argument("--dry-run", action="store_true", help="Report only, write nothing")
+    _add_format_arg(p_bf_cr)
+    p_bf_cr.set_defaults(func=cmd_backfill)
 
     # reconcile (LAV-98)
     p_rec = sub.add_parser(

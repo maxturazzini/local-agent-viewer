@@ -22,7 +22,9 @@ import platform
 import re
 import socket
 import sqlite3
-from datetime import datetime, timezone
+import time
+from datetime import datetime, timedelta, timezone
+from urllib.parse import unquote, urlparse
 from pathlib import Path, PurePosixPath
 from typing import Generator, Optional
 
@@ -275,8 +277,9 @@ CREATE TABLE IF NOT EXISTS mcp_tool_calls (
     cwd TEXT,
     git_branch TEXT,
     -- LAV-78 outcome columns (see file_operations above); mcp_tool_calls also
-    -- carries error_text. Codex-sourced rows keep is_error NULL by design:
-    -- function_call_output is not parsed, so no tool_result is ever seen.
+    -- carries error_text. Codex rows get an outcome only from an item_completed
+    -- event (LAV-109: Desktop, exec, work desktop); calls read from an exec
+    -- program or a function_call keep NULL (function_call_output is not parsed).
     tool_call_id TEXT DEFAULT '',
     is_error INTEGER,
     duration_ms INTEGER,
@@ -1321,6 +1324,22 @@ _CODEX_SYSTEM_TAG_NAMES = (
     # Only ever seen from the NEWER Codex on prod-host (0.147-alpha), not on
     # dev-host (0.144.4): the list has to be re-checked per node, not once.
     "multi_agent_mode",
+    # LAV-109, Codex 0.167-0.174 (code mode). Since LAV-109 these blocks arrive as
+    # role "developer" and are stored with that type, so the title never reads them;
+    # the tags are here for the rows parsed BEFORE, still typed "user", whose
+    # rollout is gone (the codex-roles backfill retypes only what is still on disk).
+    "tools", "multi_agent_role", "codex_apps_client_time_context", "command_sessions",
+    # LAV-109, role "user" but written by Codex, not typed: what the title met once
+    # the developer messages stopped hiding them. Tuned on the dev node's 893
+    # rollouts (counts are user messages): ambient UI state (in-app-browser-context
+    # 85, external_browser_tabs 7, external_codex_apps_* 165, one name per page
+    # part, hence the pattern), an interrupted turn (turn_aborted 74), an answer to
+    # request_user_input (29), the image placeholder that precedes the text it
+    # belongs to (55), a loaded skill body (60, titled "[skill name]" when nothing
+    # else is left), Codex goal mode (12) and the end of a realtime session.
+    "turn_aborted", "in-app-browser-context", "external_browser_tabs",
+    r"external_codex_apps_\w+", "send_user_message_question_reply", "image", "skill",
+    "codex_internal_context", "realtime_conversation",
 )
 
 _SYSTEM_TAG_NAMES = _CLAUDE_SYSTEM_TAG_NAMES + _CODEX_SYSTEM_TAG_NAMES
@@ -1340,6 +1359,9 @@ _INJECTED_TEXT_PREFIXES = (
     # Codex titles on prod in 30 days).
     "Base directory for this skill:",
     "You are Codex, an agent based on",
+    # LAV-109: Codex Desktop's code-mode guidance, untagged, right after
+    # </app-context> in the same developer message.
+    "For each multi-call objective",
 )
 
 # LAV-104: wrappers whose CONTENT is the useful part, so they are unwrapped, not
@@ -1349,11 +1371,22 @@ _INJECTED_TEXT_PREFIXES = (
 # A paste, a background task's request, a message from a team lead: the text
 # inside is the request. The closing tag is optional: 21 pastes on the dev node
 # were stored without it.
-_UNWRAP_TAG_NAMES = ("pasted_content", "background-task-input", "teammate-message")
+_UNWRAP_TAG_NAMES = ("pasted_content", "background-task-input", "teammate-message",
+                     # LAV-109: a Codex sub-agent's assignment (LAV-91 unwraps it in
+                     # Codex's own titles; the messages carry it the same way).
+                     "task")
 _UNWRAP_TAG_RE = re.compile(
     r"<(" + "|".join(_UNWRAP_TAG_NAMES) + r")(?:\s[^>]*)?>(.*?)(?:</\1\s*>|$)",
     re.DOTALL | re.IGNORECASE)
+# LAV-109: Codex delegations (330 realtime_delegation, 10 codex_delegation user
+# messages on the dev node) carry <source>/<source_thread_id> metadata and the
+# request itself in <input>: the input is the title.
+_CODEX_DELEGATION_RE = re.compile(
+    r"<(realtime_delegation|codex_delegation)(?:\s[^>]*)?>(.*?)(?:</\1\s*>|$)",
+    re.DOTALL | re.IGNORECASE)
+_CODEX_DELEGATION_INPUT_RE = re.compile(r"<input>(.*?)(?:</input>|$)", re.DOTALL | re.IGNORECASE)
 _SKILL_TITLE_RE = re.compile(r"^\s*Base directory for this skill:\s*\S*/skills/([^/\s]+)")
+_CODEX_SKILL_TITLE_RE = re.compile(r"^\s*<skill>\s*<name>\s*([^<]+?)\s*</name>", re.IGNORECASE)
 _SCHEDULED_TASK_RE = re.compile(
     r"^\s*<scheduled-task(?:\s+name=\"([^\"]*)\")?[^>]*>(.*?)(?:</scheduled-task\s*>|$)",
     re.DOTALL | re.IGNORECASE)
@@ -1361,22 +1394,29 @@ _COMMAND_NAME_RE = re.compile(r"<command-name>\s*([^<]+?)\s*</command-name>(?:.*
                               re.DOTALL | re.IGNORECASE)
 
 
+def _codex_delegation_input(m) -> str:
+    inner = _CODEX_DELEGATION_INPUT_RE.search(m.group(2))
+    return (inner.group(1) if inner else _ANGLE_TAG_RE.sub(" ", m.group(2))).strip()
+
+
 def _unwrap_injected(text: str) -> str:
     m = _SCHEDULED_TASK_RE.match(text)
     if m:
         inner = " ".join(m.group(2).split())
         return f"[scheduled-task {m.group(1) or ''}] {inner}".strip()
+    text = _CODEX_DELEGATION_RE.sub(_codex_delegation_input, text)
     return _UNWRAP_TAG_RE.sub(lambda mm: mm.group(2).strip(), text)
 
 
 def command_title(text: str) -> str:
     """'/mcp', '/bench args' from a slash-command wrapper, '[skill name]' from a
-    loaded SKILL.md; '' if neither. Used when every early user message is a
-    wrapper: a session of commands only, a subagent opened by a skill body."""
+    loaded SKILL.md (Claude Code) or a <skill> block (Codex); '' if neither. Used
+    when every early user message is a wrapper: a session of commands only, a
+    subagent opened by a skill body."""
     m = _COMMAND_NAME_RE.search(text or "")
     if m:
         return " ".join(filter(None, (m.group(1).strip(), (m.group(2) or "").strip())))
-    m = _SKILL_TITLE_RE.match(text or "")
+    m = _SKILL_TITLE_RE.match(text or "") or _CODEX_SKILL_TITLE_RE.match(text or "")
     return f"[skill {m.group(1)}]" if m else ""
 _SYSTEM_TAG_BLOCK_RE = re.compile(
     r"<(" + "|".join(_SYSTEM_TAG_NAMES) + r")(?:\s[^>]*)?>.*?</\1\s*>",
@@ -1402,7 +1442,13 @@ def strip_system_tags(text: str) -> str:
     text = _unwrap_injected(text)
     cleaned = _SYSTEM_TAG_BLOCK_RE.sub("", text)
     cleaned = _SYSTEM_TAG_LONE_RE.sub("", cleaned)
-    return cleaned.strip()
+    cleaned = cleaned.strip()
+    # LAV-109: an untagged injected block can follow a tagged one in the same
+    # message ("<app-context>…</app-context>\n\nFor each multi-call objective…"):
+    # it only becomes the leading text once the tag before it is gone.
+    if cleaned.startswith(_INJECTED_TEXT_PREFIXES):
+        return ""
+    return cleaned
 
 
 def parse_jsonl_file(file_path: Path) -> Generator[dict, None, None]:
@@ -1418,6 +1464,110 @@ def parse_jsonl_file(file_path: Path) -> Generator[dict, None, None]:
                         continue
     except Exception as e:
         print(f"Error reading {file_path}: {e}")
+
+
+MESSAGE_TYPE_DEVELOPER = "developer"
+
+
+def codex_message_uuid(timestamp: str, payload: dict) -> str:
+    """The `messages.uuid` of a Codex response_item message: deterministic, so the
+    parser and `lav backfill codex-roles` (which retypes old rows) agree on it."""
+    raw_key = json.dumps(payload, sort_keys=True, ensure_ascii=False)
+    return "codex:" + hashlib.sha1((timestamp + "|" + raw_key).encode("utf-8")).hexdigest()
+
+
+def codex_message_type(role) -> str:
+    """messages.type for a Codex message role (LAV-109: developer is its own type)."""
+    if role == "assistant":
+        return "assistant"
+    if role == MESSAGE_TYPE_DEVELOPER:
+        return MESSAGE_TYPE_DEVELOPER
+    return "user"
+
+
+# LAV-109: Codex compresses rollouts older than about a week in place
+# (rollout-….jsonl -> rollout-….jsonl.zst). The scheduled parser never needs them
+# (it read each file while it was fresh), --since/--full and the codex-roles
+# backfill do. The core has no dependency, so the decoder is whatever is there:
+# the `zstandard` module, else the `zstd` command, else the file is skipped and
+# counted.
+CODEX_ZST_SUFFIX = ".jsonl.zst"
+_zstd_unavailable_files = 0
+
+
+def zstd_unavailable_files() -> int:
+    """Compressed rollouts skipped because no zstd decoder is installed."""
+    return _zstd_unavailable_files
+
+
+def _zstd_decompress(path: Path) -> Optional[bytes]:
+    global _zstd_unavailable_files
+    try:
+        import zstandard  # optional: pip install zstandard
+        with open(path, "rb") as fh:
+            return zstandard.ZstdDecompressor().stream_reader(fh).read()
+    except ImportError:
+        pass
+    except Exception as e:
+        print(f"Error reading {path}: {e}")
+        return None
+    import shutil
+    import subprocess
+    exe = shutil.which("zstd")
+    if not exe:
+        _zstd_unavailable_files += 1
+        return None
+    try:
+        proc = subprocess.run([exe, "-dc", "--", str(path)], capture_output=True, timeout=300)
+    except (OSError, subprocess.SubprocessError) as e:
+        print(f"Error reading {path}: {e}")
+        return None
+    if proc.returncode != 0:
+        print(f"Error reading {path}: zstd exit {proc.returncode}")
+        return None
+    return proc.stdout
+
+
+def iter_codex_rollout(path: Path) -> Generator[dict, None, None]:
+    """parse_jsonl_file() for a Codex rollout, plain or zstd-compressed."""
+    if not path.name.endswith(CODEX_ZST_SUFFIX):
+        yield from parse_jsonl_file(path)
+        return
+    data = _zstd_decompress(path)
+    if data is None:
+        return
+    # split("\n"), never splitlines(): that also breaks on U+2028/U+2029/U+0085,
+    # which Codex writes raw inside JSON strings, and both halves would be lost.
+    for line in data.decode("utf-8", errors="replace").split("\n"):
+        line = line.strip()
+        if line:
+            try:
+                yield json.loads(line)
+            except json.JSONDecodeError:
+                continue
+
+
+def codex_rollout_files(dirs, include_compressed: bool) -> list:
+    """Every rollout under dirs, sorted; a .jsonl.zst only when asked for and only
+    if its plain twin is not there too (Codex writes the .zst, then removes the
+    .jsonl: in between both exist)."""
+    seen = set()
+    out = []
+    patterns = ["*.jsonl"] + (["*" + CODEX_ZST_SUFFIX] if include_compressed else [])
+    for d in dirs:
+        for pattern in patterns:
+            for p in d.rglob(pattern):
+                if p.name.endswith(CODEX_ZST_SUFFIX) and p.with_name(p.name[:-4]).exists():
+                    continue
+                try:
+                    rp = str(p.resolve())
+                except Exception:
+                    rp = str(p)
+                if rp in seen:
+                    continue
+                seen.add(rp)
+                out.append(p)
+    return sorted(out)
 
 
 def format_codex_session_id(session_id: str) -> str:
@@ -2483,7 +2633,11 @@ def process_message_content(message: dict, conn: sqlite3.Connection, project_id:
     existing row of this api_message_id that already has tokens.
     """
     msg_type = message.get("type")
-    if msg_type not in ("user", "assistant"):
+    # LAV-109: "developer" = instructions the harness sends with role developer
+    # (Codex's base prompt, app context, multi-agent role...). Kept as what they
+    # are: title, user/assistant counts, classifier and entity graph all filter
+    # on user/assistant, so they stay out of every one of them.
+    if msg_type not in ("user", "assistant", MESSAGE_TYPE_DEVELOPER):
         return
 
     raw_content = message.get("message", {}).get("content", "")
@@ -2585,9 +2739,9 @@ def process_codex_shell_command(command: str, workdir: str, timestamp: str, sess
     """Process a Codex shell_command as a Bash tool call.
 
     LAV-78: `call_id` is the Codex function_call id, stored as tool_call_id for
-    correlation. The outcome itself stays NULL for Codex — function_call_output
-    is not parsed at all, so no tool_result is ever seen (and NULL means exactly
-    that, never "assumed success").
+    correlation. The outcome stays NULL on this legacy path — function_call_output
+    is not parsed, so no tool_result is ever seen (and NULL means exactly that,
+    never "assumed success"). LAV-109's item_completed path does carry outcomes.
     """
     if not command:
         return
@@ -2627,6 +2781,561 @@ def process_codex_patch(patch_text: str, timestamp: str, session_ctx: dict,
             )
         except sqlite3.Error as e:
             print(f"DB error (codex patch): {e}")
+
+
+# ===========================================================================
+# CODEX CODE MODE (LAV-109)
+# ===========================================================================
+#
+# Since ~0.167 Codex runs tools from a small JavaScript program, one
+# `custom_tool_call` named `exec` per model step:
+#     const r = await tools.exec_command({cmd: "minime-now paths", workdir: "…"})
+# Two places say what ran:
+#   - the program itself: `tools.<name>(…)` calls, readable when the arguments are
+#     written out (`{cmd: "…"}`), NOT when they are variables
+#     (`cmds.map(cmd => tools.exec_command({cmd}))`, `{...x}`);
+#   - `event_msg/item_completed`, one per call that actually ran, already resolved:
+#     CommandExecution (command, cwd, exit_code), McpToolCall (server, tool,
+#     status, duration), FileChange (paths). Codex Desktop, `codex exec` and the
+#     work desktop write them; codex_vscode 0.174 writes none, codex_vscode 0.171
+#     writes McpToolCall and FileChange but no CommandExecution.
+# Hence the choice per TURN and per family (shell / patch / mcp): items when the
+# turn has items of that family, the program otherwise, never both. Items arrive
+# AFTER the call, so a turn still running when the file is read cannot be decided
+# yet: its program calls wait, and the project's watermark is held back to just
+# before the first of them, so the next run reads the turn again (every insert is
+# duplicate-guarded). A turn is settled by task_complete / turn_aborted, by a later
+# turn, or by the file being idle for CODEX_TURN_IDLE_SECONDS.
+
+CODEX_FAMILY_SHELL = "shell"
+CODEX_FAMILY_PATCH = "patch"
+CODEX_FAMILY_MCP = "mcp"
+_CODEX_ITEM_FAMILY = {
+    "CommandExecution": CODEX_FAMILY_SHELL,
+    "FileChange": CODEX_FAMILY_PATCH,
+    "McpToolCall": CODEX_FAMILY_MCP,
+}
+CODEX_TURN_IDLE_SECONDS = 6 * 3600
+# collaboration.* calls that give a subagent work: one subagent_invocations row each.
+# The brief itself (`message`) is encrypted in the rollout and is not stored.
+_CODEX_SPAWN_TOOLS = ("spawn_agent", "followup_task")
+# function_call names the parser handled before code mode (own branch, unchanged).
+_CODEX_LEGACY_FUNCTIONS = ("shell_command", "apply_patch", "list_mcp_resources",
+                           "list_mcp_resource_templates", "read_mcp_resource")
+# Codex's own MCP-resource tools. Called from a program they ALSO leave an
+# McpToolCall item (server "codex"), so they belong to the mcp family, or a turn
+# with items would count them twice.
+_CODEX_MCP_RESOURCE_TOOLS = ("list_mcp_resources", "list_mcp_resource_templates", "read_mcp_resource")
+# function_calls that run a shell command: `exec_command` (unified exec outside code
+# mode, {"cmd": "..."}) and `shell` (Codex 0.35-0.36, {"command": [argv]}).
+_CODEX_SHELL_FUNCTIONS = ("exec_command", "shell")
+
+_JS_IDENT_RE = re.compile(r"[A-Za-z_$][\w$]*")
+_JS_TOOL_CALL_RE = re.compile(r"tools\.([A-Za-z_$][\w$]*)\s*\(")
+# After one of these a `/` starts a regex literal, otherwise it is a division.
+_JS_REGEX_PREV = frozenset("(,=:[!&|?{};+-*%<>~^") | {""}
+# ...and after one of these words too (`return /x/.test(s)`).
+_JS_REGEX_KEYWORDS = frozenset({"return", "typeof", "case", "do", "else", "in", "of", "new",
+                                "delete", "void", "throw", "yield", "await"})
+_JS_ESCAPES = {"n": "\n", "t": "\t", "r": "\r", "0": "\0", "b": "\b", "f": "\f", "v": "\v"}
+_JS_HEX_ESCAPE_RE = re.compile(r"(?:u([0-9a-fA-F]{4})|u\{([0-9a-fA-F]{1,6})\}|x([0-9a-fA-F]{2}))")
+
+
+def _js_read_string(src: str, i: int) -> tuple:
+    """(value, index after the closing quote, has ${…}) of the literal at src[i]."""
+    quote, n, out, has_expr = src[i], len(src), [], False
+    i += 1
+    while i < n:
+        c = src[i]
+        if c == "\\" and i + 1 < n:
+            nxt = src[i + 1]
+            m = _JS_HEX_ESCAPE_RE.match(src, i + 1)
+            if m:
+                try:
+                    out.append(chr(int(m.group(1) or m.group(2) or m.group(3), 16)))
+                except (ValueError, OverflowError):
+                    out.append(m.group(0))
+                i = m.end()
+            elif nxt == "\n":
+                i += 2
+            else:
+                out.append(_JS_ESCAPES.get(nxt, nxt))
+                i += 2
+            continue
+        if c == quote:
+            return "".join(out), i + 1, has_expr
+        if quote == "`" and c == "$" and src.startswith("{", i + 1):
+            has_expr = True
+            end = _js_skip_balanced(src, i + 1)
+            out.append(src[i:end])
+            i = end
+            continue
+        out.append(c)
+        i += 1
+    return "".join(out), n, has_expr
+
+
+def _js_skip_balanced(src: str, i: int) -> int:
+    """Index after the bracket matching the one at src[i], strings skipped."""
+    n, depth = len(src), 0
+    while i < n:
+        c = src[i]
+        if c in "\"'`":
+            _, i, _ = _js_read_string(src, i)
+            continue
+        if c in "([{":
+            depth += 1
+        elif c in ")]}":
+            depth -= 1
+            if depth <= 0:
+                return i + 1
+        i += 1
+    return n
+
+
+def _js_skip_value(src: str, i: int) -> int:
+    """Index of the `,` or closing bracket that ends the expression starting at i."""
+    n = len(src)
+    while i < n:
+        c = src[i]
+        if c in "\"'`":
+            _, i, _ = _js_read_string(src, i)
+            continue
+        if c in "([{":
+            i = _js_skip_balanced(src, i)
+            continue
+        if c in ",)]}":
+            return i
+        i += 1
+    return n
+
+
+def _js_skip_regex(src: str, i: int) -> int:
+    n, in_class = len(src), False
+    i += 1
+    while i < n:
+        c = src[i]
+        if c == "\\":
+            i += 2
+            continue
+        if c == "\n":
+            return i
+        if in_class:
+            if c == "]":
+                in_class = False
+        elif c == "[":
+            in_class = True
+        elif c == "/":
+            i += 1
+            while i < n and src[i].isalpha():
+                i += 1
+            return i
+        i += 1
+    return n
+
+
+def _js_object_fields(src: str, i: int) -> dict:
+    """{key: literal string | None} of the object literal at src[i] == '{'.
+    None = the value is not a plain string literal (variable, shorthand, template
+    with ${…}, expression): what it holds is only known at run time."""
+    n, fields = len(src), {}
+    i += 1
+    while i < n:
+        while i < n and (src[i].isspace() or src[i] == ","):
+            i += 1
+        if i >= n or src[i] in "})]":
+            return fields
+        if src.startswith("...", i):
+            i = _js_skip_value(src, i + 3)
+            continue
+        key = None
+        if src[i] in "\"'":
+            key, i, _ = _js_read_string(src, i)
+        elif src[i] == "[":
+            i = _js_skip_balanced(src, i)
+        else:
+            m = _JS_IDENT_RE.match(src, i)
+            if not m:
+                i = _js_skip_value(src, i)
+                continue
+            key, i = m.group(0), m.end()
+        while i < n and src[i].isspace():
+            i += 1
+        if i < n and src[i] == ":":
+            i += 1
+            while i < n and src[i].isspace():
+                i += 1
+            value = None
+            if i < n and src[i] in "\"'`":
+                s, j, has_expr = _js_read_string(src, i)
+                while j < n and src[j].isspace():
+                    j += 1
+                if not has_expr and (j >= n or src[j] in ",}"):
+                    value = s
+            i = _js_skip_value(src, i)
+        else:
+            value = None  # shorthand `{cmd}`, or a method `{f() {…}}`
+            if i < n and src[i] == "(":
+                i = _js_skip_balanced(src, i)
+                while i < n and src[i].isspace():
+                    i += 1
+                if i < n and src[i] == "{":
+                    i = _js_skip_balanced(src, i)
+        if key is not None:
+            fields[key] = value
+    return fields
+
+
+def codex_exec_tool_calls(src: str) -> list:
+    """The `tools.<name>(…)` calls written in a code-mode `exec` program, in order.
+
+    Each: {"name", "fields": {key: literal|None} when the first argument is an
+    object literal, "string": its value when it is a string literal, "has_expr"}.
+    Strings, comments and regex literals are skipped, so `tools.x(` inside a
+    command string is not a call.
+    """
+    calls = []
+    if not isinstance(src, str) or "tools." not in src:
+        return calls
+    try:
+        _js_scan_tool_calls(src, calls)
+    except RecursionError:
+        pass  # pathological nesting of ${…}: keep the calls found before it
+    return calls
+
+
+def _js_regex_can_start(src: str, i: int, prev: str) -> bool:
+    if prev in _JS_REGEX_PREV:
+        return True
+    if not (prev.isalnum() or prev in "_$"):
+        return False
+    j = i - 1
+    while j >= 0 and src[j].isspace():
+        j -= 1
+    k = j
+    while k >= 0 and (src[k].isalnum() or src[k] in "_$"):
+        k -= 1
+    return src[k + 1:j + 1] in _JS_REGEX_KEYWORDS
+
+
+def _js_scan_tool_calls(src: str, calls: list) -> None:
+    n, i, prev = len(src), 0, ""
+    while i < n:
+        c = src[i]
+        if c in "\"'`":
+            _, i, _ = _js_read_string(src, i)
+            prev = c
+            continue
+        if c == "/" and src.startswith("/", i + 1):
+            j = src.find("\n", i)
+            i = n if j < 0 else j
+            continue
+        if c == "/" and src.startswith("*", i + 1):
+            j = src.find("*/", i + 2)
+            i = n if j < 0 else j + 2
+            continue
+        if c == "/" and _js_regex_can_start(src, i, prev):
+            i = _js_skip_regex(src, i)
+            prev = "/"
+            continue
+        if c == "t" and (i == 0 or not (src[i - 1].isalnum() or src[i - 1] in "_$.")):
+            m = _JS_TOOL_CALL_RE.match(src, i)
+            if m:
+                call = {"name": m.group(1), "fields": None, "string": None, "has_expr": False}
+                j = m.end()
+                while j < n and src[j].isspace():
+                    j += 1
+                if j < n and src[j] == "{":
+                    call["fields"] = _js_object_fields(src, j)
+                elif j < n and src[j] in "\"'`":
+                    call["string"], _, call["has_expr"] = _js_read_string(src, j)
+                calls.append(call)
+                i, prev = m.end(), "("
+                continue
+        if not c.isspace():
+            prev = c
+        i += 1
+
+
+def codex_exec_calls(src: str) -> list:
+    """[(family, data)] for each tool call in an `exec` program.
+
+    family: shell | patch | mcp | builtin. data is None when the call is there but
+    what it ran is not written in the program (a command held in a variable).
+    """
+    out = []
+    for call in codex_exec_tool_calls(src):
+        name, fields = call["name"], call["fields"] or {}
+        if name == "exec_command":
+            cmd = fields.get("cmd", fields.get("command"))
+            if isinstance(cmd, str) and cmd.strip():
+                wd = fields.get("workdir")
+                out.append((CODEX_FAMILY_SHELL, {"command": cmd, "workdir": wd if isinstance(wd, str) else ""}))
+            else:
+                out.append((CODEX_FAMILY_SHELL, None))
+        elif name == "apply_patch":
+            text = call["string"]
+            if text is None:
+                text = fields.get("input") or fields.get("patch")
+            out.append((CODEX_FAMILY_PATCH, {"patch": text} if isinstance(text, str) and text else None))
+        elif name.startswith("mcp__"):
+            tool, server = tool_outcomes.split_mcp_tool_name(name)
+            out.append((CODEX_FAMILY_MCP, {"server": server, "tool": tool}))
+        elif name in _CODEX_MCP_RESOURCE_TOOLS:
+            out.append((CODEX_FAMILY_MCP, {"server": tool_outcomes.CODEX_BUILTIN_SERVER, "tool": name}))
+        else:
+            # `web__run` in a program is `web.run` as a function_call: one name.
+            out.append(("builtin", {"tool": name.replace("__", ".", 1)}))
+    return out
+
+
+def _codex_command_text(cmd) -> str:
+    """A command as a shell line: argv [shell, -lc, script] -> script."""
+    if isinstance(cmd, str):
+        return cmd
+    if isinstance(cmd, list) and cmd and all(isinstance(x, str) for x in cmd):
+        if len(cmd) >= 3 and cmd[-2] in ("-lc", "-c"):
+            return cmd[-1]
+        return " ".join(cmd)
+    return ""
+
+
+def _codex_path(value) -> str:
+    """file:///Users/x%20y -> /Users/x y; plain paths unchanged."""
+    if not isinstance(value, str):
+        return ""
+    if value.startswith("file://"):
+        return unquote(urlparse(value).path)
+    return value
+
+
+def _codex_ms_iso(ms) -> Optional[str]:
+    """Epoch milliseconds -> the stored timestamp shape (…T…:…:….mmmZ)."""
+    try:
+        dt = datetime.fromtimestamp(float(ms) / 1000.0, tz=timezone.utc)
+    except (TypeError, ValueError, OverflowError, OSError):
+        return None
+    return dt.strftime("%Y-%m-%dT%H:%M:%S.") + f"{dt.microsecond // 1000:03d}Z"
+
+
+def _codex_duration_ms(value) -> Optional[int]:
+    if isinstance(value, dict):
+        try:
+            return int(value.get("secs", 0)) * 1000 + int(value.get("nanos", 0)) // 1_000_000
+        except (TypeError, ValueError):
+            return None
+    return None
+
+
+def _codex_row(session_ctx: dict, project_id: int, user_id: int, host_id: int, timestamp: str) -> dict:
+    return {"ts": timestamp, "sid": session_ctx.get("session_id", ""), "pid": project_id,
+            "uid": user_id, "hid": host_id, "cwd": session_ctx.get("cwd", ""),
+            "branch": session_ctx.get("git_branch", "")}
+
+
+def _codex_insert_bash(conn: sqlite3.Connection, row: dict, command: str, cwd: str,
+                       tool_call_id: str, outcome: Optional[dict] = None) -> bool:
+    """bash_commands (+ file_operations when file-related) through process_tool_call,
+    so cmd_name and the file rules are the Claude Code ones. True if a row was added."""
+    if not isinstance(command, str) or not command.strip():
+        return False
+    before = conn.total_changes
+    process_tool_call(
+        {"name": "Bash", "input": {"command": command, "description": ""}, "id": tool_call_id},
+        {"timestamp": row["ts"], "sessionId": row["sid"], "cwd": cwd or row["cwd"],
+         "gitBranch": row["branch"]},
+        conn, row["pid"], row["uid"], row["hid"])
+    added = conn.total_changes > before
+    if added and outcome is not None:
+        # No result timestamp: CommandExecution.duration is not wall time (a few
+        # microseconds for commands that ran for seconds), so duration_ms stays NULL.
+        tool_outcomes.apply_tool_outcome(conn, row["sid"], row["pid"], tool_call_id, outcome, None)
+    return added
+
+
+def _codex_insert_file_ops(conn: sqlite3.Connection, row: dict, entries, tool_call_id: str,
+                           is_error: Optional[int] = None, error_text: str = "") -> bool:
+    before = conn.total_changes
+    for tool, file_path in entries:
+        if not file_path or "${" in file_path:
+            continue
+        try:
+            conn.execute(
+                """INSERT OR IGNORE INTO file_operations
+                   (timestamp, session_id, project_id, user_id, host_id, tool, file_path, cwd, git_branch,
+                    tool_call_id, is_error, error_text)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                (row["ts"], row["sid"], row["pid"], row["uid"], row["hid"], tool, file_path,
+                 row["cwd"], row["branch"], tool_call_id, is_error,
+                 (error_text or "")[:tool_outcomes.ERROR_TEXT_CAP]))
+        except sqlite3.Error as e:
+            print(f"DB error (codex file_ops): {e}")
+    return conn.total_changes > before
+
+
+def _codex_insert_tool_call(conn: sqlite3.Connection, row: dict, server_name: str, tool_name: str,
+                            tool_call_id: str, is_error: Optional[int] = None, error_text: str = "",
+                            duration_ms: Optional[int] = None) -> bool:
+    """One mcp_tool_calls row: a real MCP call, or a Codex built-in under
+    tool_outcomes.CODEX_BUILTIN_SERVER. Same natural-key guard as every other writer."""
+    if not tool_name:
+        return False
+    try:
+        cur = conn.execute(
+            """INSERT INTO mcp_tool_calls
+               (timestamp, session_id, project_id, user_id, host_id, tool_name, server_name, cwd, git_branch,
+                tool_call_id, kind, is_error, error_text, duration_ms)
+               SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+               WHERE NOT EXISTS (
+                   SELECT 1 FROM mcp_tool_calls
+                   WHERE timestamp = ? AND session_id = ? AND project_id = ? AND tool_name = ?
+               )""",
+            (row["ts"], row["sid"], row["pid"], row["uid"], row["hid"], tool_name, server_name,
+             row["cwd"], row["branch"], tool_call_id,
+             tool_outcomes.tool_kind(row["sid"], server_name, tool_name),
+             is_error, (error_text or "")[:tool_outcomes.ERROR_TEXT_CAP], duration_ms,
+             row["ts"], row["sid"], row["pid"], tool_name))
+        return bool(cur.rowcount and cur.rowcount > 0)
+    except sqlite3.Error as e:
+        print(f"DB error (codex tool call): {e}")
+        return False
+
+
+def _codex_insert_subagent(conn: sqlite3.Connection, row: dict, spawn_tool: str, args: dict,
+                           tool_call_id: str) -> bool:
+    """collaboration.spawn_agent / followup_task -> subagent_invocations.
+
+    subagent_type is the agent's name (task_name, or target for a follow-up), the
+    same role `name` plays for a Claude Code Agent call; the brief is encrypted."""
+    args = args if isinstance(args, dict) else {}
+    name = args.get("task_name") or args.get("target") or ""
+    subagent_type = name if isinstance(name, str) and name else tool_outcomes.SUBAGENT_TYPE_UNSPECIFIED
+    model = args.get("model") if isinstance(args.get("model"), str) else ""
+    try:
+        cur = conn.execute(
+            """INSERT OR IGNORE INTO subagent_invocations
+               (timestamp, session_id, project_id, user_id, host_id, subagent_type, description, prompt, model,
+                run_in_background, cwd, git_branch, tool_call_id, spawn_tool, workflow_id)
+               VALUES (?, ?, ?, ?, ?, ?, '', '', ?, 1, ?, ?, ?, ?, '')""",
+            (row["ts"], row["sid"], row["pid"], row["uid"], row["hid"], subagent_type, model,
+             row["cwd"], row["branch"], tool_call_id, spawn_tool))
+        return bool(cur.rowcount and cur.rowcount > 0)
+    except sqlite3.Error as e:
+        print(f"DB error (codex subagent): {e}")
+        return False
+
+
+def _codex_insert_static(conn: sqlite3.Connection, cand: dict) -> bool:
+    """A call read from the program (or a function_call) whose turn has no item."""
+    row, data, tcid = cand["row"], cand["data"], cand["tool_call_id"]
+    if cand["family"] == CODEX_FAMILY_SHELL:
+        return _codex_insert_bash(conn, row, data["command"], data.get("workdir", ""), tcid)
+    if cand["family"] == CODEX_FAMILY_PATCH:
+        return _codex_insert_file_ops(conn, row, parse_codex_patch_entries(data["patch"]), tcid)
+    return _codex_insert_tool_call(conn, row, data["server"], data["tool"], tcid)
+
+
+def _codex_insert_item(conn: sqlite3.Connection, payload: dict, row: dict) -> bool:
+    """One item_completed of a tool family -> its row(s), with the outcome."""
+    item = payload.get("item") if isinstance(payload.get("item"), dict) else {}
+    kind, item_id, status = item.get("type"), item.get("id") or "", item.get("status")
+    duration_ms = _codex_duration_ms(item.get("duration"))
+    started = payload.get("started_at_ms")
+    if isinstance(started, (int, float)):
+        row = dict(row, ts=_codex_ms_iso(started) or row["ts"])
+    elif isinstance(payload.get("completed_at_ms"), (int, float)) and duration_ms is not None:
+        row = dict(row, ts=_codex_ms_iso(payload["completed_at_ms"] - duration_ms) or row["ts"])
+
+    if kind == "CommandExecution":
+        exit_code = item.get("exit_code") if isinstance(item.get("exit_code"), int) else None
+        if status == "failed" or (exit_code not in (None, 0)):
+            is_error = 1
+        elif status == "completed":
+            is_error = 0
+        else:
+            is_error = None
+        outcome = None
+        if is_error is not None:
+            outcome = {"is_error": is_error, "exit_code": exit_code,
+                       "error_text": (item.get("aggregated_output") or "") if is_error else ""}
+        return _codex_insert_bash(conn, row, _codex_command_text(item.get("command")),
+                                  _codex_path(item.get("cwd")), item_id, outcome)
+
+    if kind == "McpToolCall":
+        result = item.get("result") if isinstance(item.get("result"), dict) else {}
+        failed = status == "failed" or result.get("isError") is True
+        is_error = 1 if failed else (0 if status == "completed" else None)
+        error_text = ""
+        if failed:
+            parts = result.get("content") if isinstance(result.get("content"), list) else []
+            error_text = "\n".join(p.get("text", "") for p in parts
+                                   if isinstance(p, dict) and isinstance(p.get("text"), str))
+        return _codex_insert_tool_call(conn, row, item.get("server") or "", item.get("tool") or "",
+                                       item_id, is_error, error_text, duration_ms)
+
+    if kind == "FileChange":
+        changes = item.get("changes") if isinstance(item.get("changes"), dict) else {}
+        entries = []
+        for path, change in changes.items():
+            ctype = change.get("type") if isinstance(change, dict) else ""
+            entries.append(("Write" if ctype == "add" else "Edit", _codex_path(path)))
+            move = change.get("move_path") if isinstance(change, dict) else None
+            if isinstance(move, str) and move:
+                entries.append(("Edit", _codex_path(move)))
+        is_error = 1 if status == "failed" else (0 if status == "completed" else None)
+        return _codex_insert_file_ops(conn, row, entries, item_id, is_error,
+                                      (item.get("stderr") or "") if is_error else "")
+    return False
+
+
+def _codex_turn(turns: dict, turn_id: str) -> dict:
+    """Per-turn state: settled; item families seen in the file; program calls
+    waiting; and, for lines an EARLIER run already read (behind the watermark),
+    which families it saw as items and which as program calls."""
+    state = turns.get(turn_id)
+    if state is None:
+        state = turns[turn_id] = {"settled": False, "families": set(), "pending": [],
+                                  "items_before": set(), "program_before": set()}
+    return state
+
+
+def _codex_turn_id(payload: dict, current_turn: str) -> str:
+    meta = payload.get("internal_chat_message_metadata_passthrough")
+    return (meta.get("turn_id") if isinstance(meta, dict) else "") or current_turn
+
+
+def _codex_program_families(payload: dict) -> set:
+    """Families (shell/patch/mcp) of the calls a response_item makes outside items."""
+    kind, name = payload.get("type"), payload.get("name") or ""
+    namespace = payload.get("namespace") or ""
+    if kind == "custom_tool_call":
+        if name == "exec":
+            return {fam for fam, _ in codex_exec_calls(payload.get("input")) if fam != "builtin"}
+        return {CODEX_FAMILY_PATCH} if name == "apply_patch" else set()
+    if kind == "function_call":
+        if namespace.startswith("mcp__"):
+            return {CODEX_FAMILY_MCP}
+        if not namespace and name in _CODEX_SHELL_FUNCTIONS:
+            return {CODEX_FAMILY_SHELL}
+    return set()
+
+
+def _codex_note_decided(turns: dict, event: dict, current_turn: str) -> None:
+    """A line behind the watermark: an earlier run already wrote (or skipped) its rows.
+
+    Kept so that an item arriving AFTER its turn was settled (a command that
+    outlived an interrupted turn) is not added on top of the program rows that
+    earlier run wrote for the same family."""
+    payload = event.get("payload") if isinstance(event.get("payload"), dict) else {}
+    if event.get("type") == "event_msg" and payload.get("type") == "item_completed":
+        item = payload.get("item") if isinstance(payload.get("item"), dict) else {}
+        family = _CODEX_ITEM_FAMILY.get(item.get("type"))
+        if family:
+            _codex_turn(turns, payload.get("turn_id") or current_turn)["items_before"].add(family)
+    elif event.get("type") == "response_item" and payload.get("type") in ("custom_tool_call", "function_call"):
+        families = _codex_program_families(payload)
+        if families:
+            _codex_turn(turns, _codex_turn_id(payload, current_turn))["program_before"].update(families)
 
 
 # LAV-99: the fields of a token_count usage a request is billed on. A report with
@@ -2782,7 +3491,7 @@ def derive_display(conn: sqlite3.Connection, session_id: str, project_id: int) -
 def update_interaction(session_id: str, project_name: str, conn: sqlite3.Connection,
                        project_id: int, user_id: int, host_id: int,
                        summary: str = None, parent_session_id: str = None, agent_id: str = None,
-                       workflow_id: str = None):
+                       workflow_id: str = None, cwd: str = None, git_branch: str = None):
     """Aggregate and update interaction metadata from messages.
 
     NOTE (LAV-82): the write below is INSERT OR REPLACE over the WHOLE row, so
@@ -2796,6 +3505,9 @@ def update_interaction(session_id: str, project_name: str, conn: sqlite3.Connect
     call sites pass neither and can never be workflow children, so today the
     distinction changes nothing; it exists so that the NEXT caller added to this
     function cannot silently wipe the column.
+
+    `cwd`/`git_branch` (LAV-109) are only a fallback, used when the session has no
+    file_operations row to take them from.
     """
     try:
         cursor = conn.execute("""
@@ -2853,8 +3565,13 @@ def update_interaction(session_id: str, project_name: str, conn: sqlite3.Connect
             SELECT cwd, git_branch FROM file_operations WHERE session_id = ? AND project_id = ? LIMIT 1
         """, (session_id, project_id))
         ctx_row = cursor.fetchone()
-        cwd = ctx_row[0] if ctx_row else ""
-        git_branch = ctx_row[1] if ctx_row else ""
+        # LAV-109: cwd/git_branch passed by the caller are the FALLBACK for a session
+        # with no file operation (a Codex session that only ran commands or MCP
+        # calls); a file operation's own directory still wins, as before.
+        if ctx_row:
+            cwd, git_branch = ctx_row[0], ctx_row[1]
+        else:
+            cwd, git_branch = cwd or "", git_branch or ""
 
         # LAV-82: None = "caller does not know" -> carry the stored value across
         # the INSERT OR REPLACE instead of resetting it to the column default.
@@ -3445,21 +4162,14 @@ def parse_codex_sessions(
     hostname, os_type, home_dir = detect_host()
     host_id = get_or_create_host(conn, hostname, os_type, home_dir)
 
-    seen_files = set()
-    jsonl_files: list[Path] = []
-    for d in dirs:
-        for p in d.rglob("*.jsonl"):
-            try:
-                rp = str(p.resolve())
-            except Exception:
-                rp = str(p)
-            if rp in seen_files:
-                continue
-            seen_files.add(rp)
-            jsonl_files.append(p)
-
-    jsonl_files = sorted(jsonl_files)
-    print(f"  Found {len(jsonl_files)} session files")
+    # LAV-109: the compressed rollouts (older than ~a week) only when re-reading the
+    # past: the scheduled run read each of them while it was still plain .jsonl.
+    include_compressed = bool(since_dt) or full_reparse
+    zstd_missing_before = zstd_unavailable_files()
+    jsonl_files = codex_rollout_files(dirs, include_compressed)
+    n_zst = sum(1 for p in jsonl_files if p.name.endswith(CODEX_ZST_SUFFIX))
+    print(f"  Found {len(jsonl_files)} session files"
+          + (f" ({n_zst} compressed)" if include_compressed else ""))
 
     # LAV-91: loaded ONCE per pass, not per session — it is a full table read of
     # a DB another process is writing to. Empty dict = no titles available, and
@@ -3487,13 +4197,17 @@ def parse_codex_sessions(
     project_max_ts: dict = {}      # project_id -> aware UTC dt (max event imported this pass)
     project_name_by_id: dict = {}  # project_id -> name, for readable watermark-refusal lines
     wiped_sids: set = set()        # full_reparse: sessions already wiped this pass
+    # LAV-109: project_id -> event time of the first program call of a turn still
+    # running at the end of its file; the watermark is written just below it.
+    project_hold: dict = {}
+    code_mode = {"from_items": 0, "from_program": 0, "variable_commands": 0, "late_items_skipped": 0}
 
     # Tables the Codex parser writes; bash_commands/search_operations/mcp_tool_calls
     # have no UNIQUE constraint, so a re-import would duplicate them. On full
     # reparse we wipe the reparsed sessions clean first (session ids carry the
     # 'codex:' prefix, so scoping by session_id+host_id can't touch other sources).
     _CODEX_WIPE_TABLES = (
-        "messages", "token_usage", "file_operations",
+        "messages", "token_usage", "file_operations", "subagent_invocations",
         "bash_commands", "search_operations", "mcp_tool_calls",
     )
 
@@ -3544,8 +4258,12 @@ def parse_codex_sessions(
         history_end = 0            # ordinals below this one are inherited history
         parent_session_id = None
         agent_id = None
+        # LAV-109: turn_id -> {"settled", "families" seen in items, "pending" program calls}
+        turns: dict = {}
+        current_turn = ""
+        session_dirs: dict = {}    # session_id -> (cwd, git_branch), update_interaction fallback
 
-        for line_no, event in enumerate(parse_jsonl_file(jsonl_file)):
+        for line_no, event in enumerate(iter_codex_rollout(jsonl_file)):
             event_type = event.get("type", "")
             in_history = _codex_line_in_history(event, line_no, history_end)
 
@@ -3601,6 +4319,13 @@ def parse_codex_sessions(
                 if own_identity and in_history:
                     continue
                 payload = event.get("payload", {})
+                # LAV-109: a new turn settles every earlier one of this file.
+                turn_id = payload.get("turn_id") or ""
+                if turn_id and turn_id != current_turn:
+                    for state in turns.values():
+                        state["settled"] = True
+                    current_turn = turn_id
+                    _codex_turn(turns, turn_id)
                 model = payload.get("model", "")
                 if model:
                     # Before the cwd below: the rows are in the project they were written to.
@@ -3634,6 +4359,19 @@ def parse_codex_sessions(
                     _codex_request_usage(event, session_ctx)
                 continue
 
+            # LAV-109: turn bookkeeping on every line, behind the watermark too: it
+            # only decides where the rows of a turn come from, it writes nothing.
+            if event_type == "event_msg":
+                ev_payload = event.get("payload") or {}
+                ev_kind = ev_payload.get("type")
+                if ev_kind in ("task_complete", "turn_aborted"):
+                    _codex_turn(turns, ev_payload.get("turn_id") or current_turn)["settled"] = True
+                elif ev_kind == "item_completed":
+                    item = ev_payload.get("item") if isinstance(ev_payload.get("item"), dict) else {}
+                    family = _CODEX_ITEM_FAMILY.get(item.get("type"))
+                    if family:
+                        _codex_turn(turns, ev_payload.get("turn_id") or current_turn)["families"].add(family)
+
             msg_timestamp = event.get("timestamp", "")
             if not msg_timestamp:
                 continue
@@ -3646,6 +4384,8 @@ def parse_codex_sessions(
             # watermark. full_reparse imports everything (wipe handled above).
             watermark = _watermark_for(project_id)
             if not full_reparse and watermark is not None and event_dt <= watermark:
+                # LAV-109: what an earlier run already decided for this line's turn.
+                _codex_note_decided(turns, event, current_turn)
                 if (is_token_event and _codex_request_usage(event, session_ctx)
                         and not session_ctx["model"]):
                     # Its row, if a previous pass wrote one, is still waiting for a model.
@@ -3674,16 +4414,14 @@ def parse_codex_sessions(
                         text_parts.append(content)
 
                     normalized_content = [{"type": "text", "text": "\n".join([t for t in text_parts if t]).strip()}]
-                    msg_type = "assistant" if role == "assistant" else "user"
-
-                    raw_key = json.dumps(payload, sort_keys=True, ensure_ascii=False)
-                    digest = hashlib.sha1((msg_timestamp + "|" + raw_key).encode("utf-8")).hexdigest()
+                    # LAV-109: role "developer" was stored as "user" before.
+                    msg_type = codex_message_type(role)
 
                     msg = {
                         "type": msg_type,
                         "timestamp": msg_timestamp,
                         "sessionId": session_ctx.get("session_id", ""),
-                        "uuid": f"codex:{digest}",
+                        "uuid": codex_message_uuid(msg_timestamp, payload),
                         "cwd": session_ctx.get("cwd", ""),
                         "gitBranch": session_ctx.get("git_branch", ""),
                         "message": {
@@ -3696,6 +4434,69 @@ def parse_codex_sessions(
                     process_message_content(msg, conn, project_id, user_id, host_id)
                     messages_processed += 1
                     sessions_updated.add(session_ctx.get("session_id", ""))
+                    session_dirs[session_ctx.get("session_id", "")] = (
+                        session_ctx.get("cwd", ""), session_ctx.get("git_branch", ""))
+
+                elif payload.get("type") == "custom_tool_call":
+                    # LAV-109: code mode. `exec` is a program calling tools.*(…);
+                    # `apply_patch` (freeform, outside code mode) carries the patch.
+                    turn_id = _codex_turn_id(payload, current_turn)
+                    call_id = payload.get("call_id") or payload.get("id") or ""
+                    row = _codex_row(session_ctx, project_id, user_id, host_id, msg_timestamp)
+                    name = payload.get("name") or ""
+                    if name == "exec":
+                        calls = codex_exec_calls(payload.get("input"))
+                    elif name == "apply_patch":
+                        text = payload.get("input")
+                        calls = [(CODEX_FAMILY_PATCH, {"patch": text} if isinstance(text, str) and text else None)]
+                    else:
+                        calls = [("builtin", {"tool": name})] if name else []
+                    for n, (family, data) in enumerate(calls):
+                        tcid = f"{call_id}#{n}" if name == "exec" else call_id
+                        if family == "builtin":
+                            if _codex_insert_tool_call(conn, row, tool_outcomes.CODEX_BUILTIN_SERVER,
+                                                       data["tool"], tcid):
+                                tool_calls_processed += 1
+                                sessions_updated.add(row["sid"])
+                        else:
+                            _codex_turn(turns, turn_id)["pending"].append(
+                                {"family": family, "data": data, "row": row, "dt": event_dt,
+                                 "tool_call_id": tcid})
+
+                elif payload.get("type") == "function_call" and (
+                        payload.get("namespace") or payload.get("name") not in _CODEX_LEGACY_FUNCTIONS):
+                    # LAV-109: namespaced and unified-exec function calls. The legacy
+                    # names, without a namespace, keep their branch below.
+                    namespace = payload.get("namespace") or ""
+                    tool_name = payload.get("name") or ""
+                    args = parse_codex_arguments(payload.get("arguments", ""))
+                    args = args if isinstance(args, dict) else {}
+                    call_id = payload.get("call_id", "") or ""
+                    turn_id = _codex_turn_id(payload, current_turn)
+                    row = _codex_row(session_ctx, project_id, user_id, host_id, msg_timestamp)
+                    pending = None
+                    added = False
+                    if namespace.startswith("mcp__"):
+                        pending = (CODEX_FAMILY_MCP, {"server": namespace[len("mcp__"):].strip("_"),
+                                                      "tool": tool_name})
+                    elif tool_name in _CODEX_SHELL_FUNCTIONS and not namespace:
+                        command = _codex_command_text(args.get("cmd", args.get("command")))
+                        workdir = args.get("workdir") if isinstance(args.get("workdir"), str) else ""
+                        pending = (CODEX_FAMILY_SHELL,
+                                   {"command": command, "workdir": workdir} if command.strip() else None)
+                    elif namespace == "collaboration" and tool_name in _CODEX_SPAWN_TOOLS:
+                        added = _codex_insert_subagent(conn, row, tool_name, args, call_id)
+                    elif tool_name:
+                        added = _codex_insert_tool_call(
+                            conn, row, tool_outcomes.CODEX_BUILTIN_SERVER,
+                            f"{namespace}.{tool_name}" if namespace else tool_name, call_id)
+                    if pending is not None:
+                        _codex_turn(turns, turn_id)["pending"].append(
+                            {"family": pending[0], "data": pending[1], "row": row, "dt": event_dt,
+                             "tool_call_id": call_id})
+                    if added:
+                        tool_calls_processed += 1
+                        sessions_updated.add(row["sid"])
 
                 elif payload.get("type") == "function_call":
                     tool_name = payload.get("name", "")
@@ -3750,6 +4551,52 @@ def parse_codex_sessions(
             elif is_token_event:
                 process_codex_token_count(event, session_ctx, conn, project_id, user_id, host_id)
 
+            elif event_type == "event_msg" and ev_kind == "item_completed":
+                # LAV-109: a call that ran, resolved by Codex itself. Unless an earlier
+                # run already wrote this turn's calls of the same family from the
+                # program (the item came after the turn was settled): never both.
+                done = ev_payload.get("item") if isinstance(ev_payload.get("item"), dict) else {}
+                family = _CODEX_ITEM_FAMILY.get(done.get("type"))
+                state = turns.get(ev_payload.get("turn_id") or current_turn)
+                if (family and state and family in state["program_before"]
+                        and family not in state["items_before"]):
+                    code_mode["late_items_skipped"] += 1
+                    continue
+                row = _codex_row(session_ctx, project_id, user_id, host_id, msg_timestamp)
+                if _codex_insert_item(conn, ev_payload, row):
+                    code_mode["from_items"] += 1
+                    tool_calls_processed += 1
+                    sessions_updated.add(row["sid"])
+
+        # LAV-109: the program calls of each settled turn, for the families its items
+        # did not cover. A turn still running holds the watermark back instead.
+        if turns:
+            try:
+                idle = time.time() - jsonl_file.stat().st_mtime > CODEX_TURN_IDLE_SECONDS
+            except OSError:
+                idle = True
+            for state in turns.values():
+                if not state["pending"]:
+                    continue
+                if not (state["settled"] or idle):
+                    for cand in state["pending"]:
+                        pid = cand["row"]["pid"]
+                        if pid not in project_hold or cand["dt"] < project_hold[pid]:
+                            project_hold[pid] = cand["dt"]
+                    continue
+                for cand in state["pending"]:
+                    if cand["family"] in state["families"]:
+                        continue
+                    if cand["data"] is None:
+                        code_mode["variable_commands"] += 1
+                        continue
+                    if _codex_insert_static(conn, cand):
+                        code_mode["from_program"] += 1
+                        tool_calls_processed += 1
+                        sessions_updated.add(cand["row"]["sid"])
+                        session_dirs.setdefault(cand["row"]["sid"],
+                                                (cand["row"]["cwd"], cand["row"]["branch"]))
+
         # Update interactions for this file
         if project_id is not None:
             project_name_by_id.setdefault(project_id, project_name)  # LAV-79: refusal label
@@ -3759,9 +4606,12 @@ def parse_codex_sessions(
                     # a real string wins over that derivation.
                     # LAV-99: Codex has no title for a subagent, and its first message
                     # is a system prompt, the same for all of them: agent_id says who it is.
+                    dirs_fallback = session_dirs.get(sid) or (session_ctx.get("cwd", ""),
+                                                             session_ctx.get("git_branch", ""))
                     update_interaction(sid, project_name, conn, project_id, user_id, host_id,
                                        summary=codex_title_for(codex_titles, sid) or agent_id,
-                                       parent_session_id=parent_session_id, agent_id=agent_id)
+                                       parent_session_id=parent_session_id, agent_id=agent_id,
+                                       cwd=dirs_fallback[0], git_branch=dirs_fallback[1])
             conn.commit()
 
             all_stats.append({
@@ -3778,6 +4628,11 @@ def parse_codex_sessions(
     # set_parse_state_monotonic re-reads parse_state and re-checks, so the write is
     # monotone even if this seeding line is ever edited again.
     for pid, max_dt in project_max_ts.items():
+        # LAV-109: a turn still running keeps the cursor just before its first
+        # program call, so the next run reads it again once its items are known.
+        hold = project_hold.get(pid)
+        if hold is not None and max_dt >= hold:
+            max_dt = hold - timedelta(microseconds=1)
         original = project_stored.get(pid)
         if original is not None and max_dt <= original:
             continue
@@ -3786,6 +4641,17 @@ def parse_codex_sessions(
             compare=_parse_codex_watermark_ts,
             label=f"codex/{project_name_by_id.get(pid, pid)}", force=full_reparse)
     conn.commit()
+
+    if any(code_mode.values()) or project_hold:
+        print(f"  Codex tool calls: {code_mode['from_items']} from item_completed events, "
+              f"{code_mode['from_program']} read from exec programs, "
+              f"{code_mode['variable_commands']} commands written with a variable (not recoverable), "
+              f"{code_mode['late_items_skipped']} late items left to the program rows, "
+              f"{len(project_hold)} project(s) waiting for a running turn")
+    zstd_missing = zstd_unavailable_files() - zstd_missing_before
+    if zstd_missing:
+        print(f"  WARNING: {zstd_missing} compressed rollouts skipped: no zstd decoder "
+              f"(pip install zstandard, or install the zstd command)")
 
     return all_stats
 

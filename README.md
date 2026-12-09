@@ -208,6 +208,7 @@ lav backfill codex-titles
 lav backfill codex-titles --state-db /tmp/agent_state_5.sqlite   # another node's titles
 lav backfill titles                                  # titles still made of injected wrappers (each node)
 lav backfill origin --dump-map /tmp/origin.json      # where sessions were started from; --map on the collector
+lav backfill codex-roles --dump-map /tmp/roles.json  # Codex developer messages stored as user; --map on the collector
 ```
 
 **Output formats**: JSON (default, for piping/scripting), `--format table` (human-readable), `--format brief` (one line per result).
@@ -245,6 +246,22 @@ it re-derives `display` from the stored messages and takes `summary` from the st
   `state_<N>.sqlite` across and point `--state-db` at the copy.
 - **Check `injected_titles_after` in the output.** It is the residual — how many rows are still
   titled with an injected block. Anything above a handful means a wrapper is being missed.
+
+**Codex code mode (LAV-109).** Since about 0.167 Codex runs its tools from a small JavaScript
+program (`custom_tool_call` named `exec`: `await tools.exec_command({cmd: "…"})`). The parser reads
+the calls from two places: the `item_completed` events Codex writes for every call that actually
+ran (command, directory, exit code, MCP status and duration, changed files; Codex Desktop, `codex
+exec` and the work desktop write them), and, where a turn has none (the VS Code extension), the
+program itself. A command held in a variable (`cmds.map(cmd => tools.exec_command({cmd}))`) cannot
+be read from the program: the parse output counts those. Codex's own tools (`web.run`,
+`view_image`, `collaboration.*`...) land in `mcp_tool_calls` as `kind = 'builtin_host'`,
+`spawn_agent`/`followup_task` in `subagent_invocations`. Messages with role `developer` (Codex's
+instructions) are stored as type `developer`: they stay in the transcript, collapsed, and out of
+titles, counts by role, classification, the entity graph and vector search.
+
+Codex compresses rollouts older than about a week (`.jsonl.zst`). `--since`, `--full` and
+`lav backfill codex-roles` read them with the `zstandard` module (`pip install -e ".[codex]"`)
+or the `zstd` command; without either they are skipped and counted.
 
 **`--since <ISO>` — bounded re-read.** An incremental parse only reads what arrived after the
 stored watermark. `--since` temporarily lowers that watermark so the parser re-reads a window

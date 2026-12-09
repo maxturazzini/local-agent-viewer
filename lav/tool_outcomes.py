@@ -215,6 +215,13 @@ _CLAUDE_AI_BUILTIN_SERVERS = frozenset({"claude_ai", "Web Fetch"})
 # signal available at the row level — server_name is NOT, see tool_kind().
 _CHATGPT_SESSION_PREFIX = "chatgpt:"
 _CLAUDE_AI_SESSION_PREFIX = "claudeai:"
+_CODEX_SESSION_PREFIX = "codex:"
+
+# LAV-109: server_name the Codex parser writes for Codex's OWN tools (web.run,
+# view_image, image_gen.imagegen, write_stdin, clock.sleep, collaboration.wait_agent,
+# ...). Real MCP servers reached from Codex keep their own name (node_repl,
+# codex_apps, cua_repl...), so this one value is the whole rule.
+CODEX_BUILTIN_SERVER = "codex"
 
 
 def tool_kind(session_id, server_name, tool_name):
@@ -252,6 +259,8 @@ def tool_kind(session_id, server_name, tool_name):
     if (sid.startswith(_CLAUDE_AI_SESSION_PREFIX)
             and (server_name or "") in _CLAUDE_AI_BUILTIN_SERVERS
             and (tool_name or "").split(":")[-1].strip() in CLAUDE_AI_BUILTIN_TOOLS):
+        return TOOL_KIND_BUILTIN_HOST
+    if sid.startswith(_CODEX_SESSION_PREFIX) and (server_name or "") == CODEX_BUILTIN_SERVER:
         return TOOL_KIND_BUILTIN_HOST
     return TOOL_KIND_MCP
 

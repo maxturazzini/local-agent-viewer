@@ -10,7 +10,9 @@ requires-python = ">=3.12"
 qdrant = ["qdrant-client", "openai", "anthropic"]
 mcp = ["fastmcp"]
 classifiers = ["openai"]
-all = ["qdrant-client", "openai", "anthropic", "fastmcp"]
+# LAV-109: reads Codex rollouts compressed as .jsonl.zst (--since/--full, backfill codex-roles); the zstd command works too
+codex = ["zstandard"]
+all = ["qdrant-client", "openai", "anthropic", "fastmcp", "zstandard"]
 
 [tool.setuptools.packages.find]
 include = ["lav*"]

@@ -256,6 +256,14 @@ entire human + assistant dialogue (210 messages in the example). For a Claude
 Code master: `children` lists the derived subagents to expand in the detail
 view.
 
+`messages.type` is `user`, `assistant` or, for Codex only (LAV-109),
+`developer`: the instructions Codex sends with role developer (base prompt,
+app context, multi-agent role). They belong to the session but nobody said
+them, so every reader that means "the conversation" filters on `user` /
+`assistant` (title, counts by role, classifier, entity involvement, Qdrant
+text) and the transcript shows them collapsed. `message_count` still counts
+every row.
+
 ---
 
 ## 5. One-sentence summary

@@ -758,6 +758,9 @@
             margin-bottom: var(--s2);
             font-size: 11px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase;
         }
+        .turn--developer { padding: 0 0 var(--s2) 0; margin-left: 0; }
+        .turn--developer::before { display: none; }
+        .turn--developer .call-name { color: var(--muted); }
         .turn--user .turn-label { color: var(--accent); }
         .turn--assistant .turn-label { color: var(--text); }
         .turn-label .role-sub { font-weight: 500; letter-spacing: .02em; text-transform: none; color: var(--muted); }
@@ -2158,9 +2161,28 @@
         return html;
     }
 
+    /* LAV-109: instructions the harness sent with role "developer" (Codex's base
+       prompt, app context, multi-agent role...). Not said by anyone in the
+       conversation: one collapsed card, first line as preview. */
+    function renderDeveloperTurn(items){
+        const body = items.filter(function(i){ return i.type === 'text' && i.text; })
+            .map(function(i){ return i.text; }).join('\n\n').trim();
+        if (!body) return '';
+        const first = body.split('\n').find(function(l){ return l.trim(); }) || '';
+        return '<div class="turn turn--developer"><div class="step-card">' +
+            '<button class="call-row" type="button" aria-expanded="false">' +
+                '<span class="call-icon">' + TX_ICONS._default + '</span>' +
+                '<span class="call-name">Codex instructions</span>' +
+                '<span class="call-preview">' + escapeHtml(first) + '</span>' +
+                '<span class="call-size">+' + lineCount(body) + ' lines</span>' + TX_ICONS.caret +
+            '</button><div class="call-detail"><pre class="code">' + escapeHtml(body) + '</pre></div>' +
+            '</div></div>';
+    }
+
     /* a full turn \u2014 keyed on msg.type (real API field), NOT msg.role */
     function renderTurn(msg, results, consumed){
         const items = parseMessageContent(msg.content);
+        if (msg.type === 'developer') return renderDeveloperTurn(items);
         const isUser = msg.type === 'user';
 
         // user turn that is ONLY tool_results = continuation -> skip the empty shell.

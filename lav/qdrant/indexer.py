@@ -247,6 +247,10 @@ class InteractionIndexer:
         """Convert messages to text for embedding."""
         parts = []
         for msg in messages:
+            # LAV-109: harness instructions (Codex role "developer") are nobody's
+            # words: they would make every Codex session look alike.
+            if msg.get("type") == "developer":
+                continue
             role = "User" if msg.get("type") == "user" else "Assistant"
             content = msg.get("content", "")
 
