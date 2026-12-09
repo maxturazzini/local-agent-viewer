@@ -508,7 +508,9 @@
                align-self:stretch the panel was as tall as the LIST, so a filter
                returning few rows squashed the transcript. The height is the space
                left BELOW the panel's own top offset -- a flat 100vh would overflow
-               past the fold by exactly that offset and push the footer down. */
+               past the fold by exactly that offset and push the footer down.
+               The variable is set on the panel by syncDockOffset(), on open,
+               resize and scroll (LAV-111). */
             align-self: flex-start;
             position: sticky;
             top: 12px;
@@ -2451,21 +2453,56 @@
     var DOCK_LOADING_HTML = '<div class="tx"><div class="tx-head"><div class="tx-head-top"><h2 class="tx-title" id="txDialogTitle">Loading transcript...</h2><button class="tx-close" type="button" aria-label="Close">' + TX_ICONS.close + '</button></div></div><div class="tx-body"><div class="loading">Loading transcript</div></div></div>';
 
     /* The dock is sticky at top:12px but starts below the header/filters, so its
-       height is the viewport MINUS the chrome above it (LAV-88). Measured, not
-       hardcoded: the filters bar wraps to two rows on narrow windows.
-       Measured off the SPLIT (not the panel): on a narrow window the panel wraps
-       under the list, and its own offsetTop would then be the list's height. */
+       height is the viewport MINUS the chrome still VISIBLE above it (LAV-88,
+       LAV-111). Measured, not hardcoded: the filters bar wraps to two rows on
+       narrow windows. Measured off the SPLIT (not the panel): on a narrow window
+       the panel wraps under the list, and its own offsetTop would then be the
+       list's height.
+       Recomputed on scroll (LAV-111): measured once, the height kept the header's
+       offset after the header had scrolled away, so the stuck panel stopped that
+       many px above the fold and its bottom edge moved with the scroll.
+       The bottom edge stops at the end of the LIST when that comes into view
+       (pagination, then the footer): a panel running past it would be pushed up
+       by its sticky container and lose its title. It also never goes below where
+       it sat at scroll 0: a panel taller than the list would make the page
+       taller, hence scrollable, hence the panel taller again -- the dead space
+       LAV-88 removed, on a short list.
+       Written on the panel, not on :root: a custom property on the root restyles
+       every list row, and this now runs on every scroll frame. */
     function syncDockOffset(){
         var split = document.getElementById('workspaceSplit');
         if (!split || !split.classList.contains('workspace-split--docked')) return;
-        var top = split.getBoundingClientRect().top + window.scrollY;
-        var avail = Math.max(320, window.innerHeight - Math.round(top) - 12);
-        document.documentElement.style.setProperty('--dock-avail-height', avail + 'px');
         /* Below the narrow breakpoint the filters bar becomes a tall column and the
            residual height is not worth pinning: let the dock scroll with the page. */
         split.classList.toggle('workspace-split--short', window.innerWidth <= 900);
+        var panel = document.getElementById('dockPanel');
+        var list = split.querySelector('.interactions-container');
+        var vh = window.innerHeight;
+        var top = Math.max(12, Math.round(split.getBoundingClientRect().top));
+        var restBottom = vh - 12 - Math.round(window.scrollY);   // its bottom at scroll 0
+        var listBottom = list ? Math.round(list.getBoundingClientRect().bottom) : 0;
+        var bottom = Math.min(vh - 12, Math.max(listBottom, restBottom));
+        var avail = Math.max(320, bottom - top) + 'px';
+        if (panel.style.getPropertyValue('--dock-avail-height') !== avail) {
+            panel.style.setProperty('--dock-avail-height', avail);
+        }
     }
-    window.addEventListener('resize', syncDockOffset);
+    var _dockSyncFrame = 0;
+    function scheduleDockSync(){
+        if (_dockSyncFrame) return;
+        _dockSyncFrame = requestAnimationFrame(function(){ _dockSyncFrame = 0; syncDockOffset(); });
+    }
+    window.addEventListener('resize', scheduleDockSync);
+    window.addEventListener('scroll', scheduleDockSync, { passive: true });
+    /* The split moves when the filters/stats bar above it change height, and the
+       cap moves with the list: neither fires resize or scroll. The body covers the
+       first, the list container the second (a list that shrinks under a taller
+       panel leaves the body's height unchanged). */
+    if (window.ResizeObserver) {
+        var _dockSizeObserver = new ResizeObserver(scheduleDockSync);
+        _dockSizeObserver.observe(document.body);
+        _dockSizeObserver.observe(document.querySelector('#workspaceSplit .interactions-container'));
+    }
 
     // Open the dock: reveal the split panel, apply persisted width. Idempotent.
     function openDock(){
