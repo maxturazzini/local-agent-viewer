@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+LAV-113: Tags filters, complete label counts and matching sessions.
+- The Privacy switch masks Clients and People names in Tags and their session dialog headings. It defaults to on, remembers the setting locally and keeps counts and navigation available.
+- The previous Tags page always queried all history, treated a top-100 API response as the number of unique topics and showed only the first 30 processes. The new read-only `POST /api/classifications/explore` computes coverage, distributions and label frequencies from one filtered snapshot. The existing GET endpoints remain available.
+- Project, user, host, source, origin, session scope, full-text search, date presets and custom dates apply across the page. Select Dashboard-style session starts or LAV-104 message activity. The all-time default includes subagents. Repeated labels within one session and project pair count once.
+- Find labels across the complete ranking, page independently in each category or jump to a page. Select a label to inspect matching sessions. Interaction links now pass the project ID when opening a session.
+- Local checks on a temporary loopback server and Chrome covered filter combinations, empty and invalid dates, coverage, page sizes, direct jumps, the final page, label search, session links and viewport widths from 390 to 1440 px. Synthetic regression checks run with `python -m unittest tests.test_tags`.
+
 LAV-111: the transcript/cost dock reaches the bottom of the window at any scroll position.
 - **Symptom**: in `interactions.html` the dock stopped well above the bottom of the window as soon as the page scrolled, and its bottom edge moved with the scroll; with the KB card open the transcript had a few lines left.
 - **Cause**: the dock is sticky at 12 px from the top, but its height (`--dock-avail-height`, LAV-88) was measured once, on open and on resize, as the viewport minus the header, filters and stats bar above it. Once those scrolled away the panel kept their height as a gap below it (~250 px at 1600×900).

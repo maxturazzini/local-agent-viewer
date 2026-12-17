@@ -98,6 +98,7 @@ from lav.queries import (
     session_manifest,
     get_interaction_metadata,
     get_classification_stats,
+    explore_tags,
     get_tagcloud_data,
     get_session_cost_profile,
     get_work_pattern_stats,
@@ -1301,6 +1302,31 @@ class APIHandler(SimpleHTTPRequestHandler):
             except json.JSONDecodeError:
                 self.send_error(400, "Invalid JSON body")
                 return
+
+        # LAV-113. A read-only POST keeps names and search terms out of URL logs.
+        if path == "/api/classifications/explore":
+            text_fields = {"client", "start", "end", "period", "scope", "origin",
+                           "search", "label_search", "field", "label"}
+            int_fields = {"project_id", "user_id", "host_id", "size"}
+            if (not isinstance(body, dict)
+                    or body.keys() - text_fields - int_fields - {"pages"}
+                    or any(not isinstance(body[k], str) for k in text_fields & body.keys())
+                    or any(type(body[k]) is not int for k in int_fields & body.keys())):
+                self.send_error(400, "Invalid Tags filters")
+                return
+            conn = get_read_connection()
+            if not conn:
+                self.send_error(404, "No database")
+                return
+            try:
+                self.send_json(explore_tags(conn, **body))
+            except (ValueError, OverflowError):
+                self.send_error(400, "Invalid Tags filters")
+            except sqlite3.OperationalError:
+                self.send_error(400 if body.get("search") else 500, "Tags query failed")
+            finally:
+                conn.close()
+            return
 
         # ==== SYNC ====
 

@@ -2676,6 +2676,124 @@ def get_classification_stats(conn, project_id=None, user_id=None, host_id=None,
     }
 
 
+_TAG_FIELDS = ("topics", "clients", "people", "processes")
+
+
+def _tag_labels(raw, field):
+    """At most one vote per interaction and exact trimmed label."""
+    import json
+    if not raw or not isinstance(raw, str):
+        return set()
+    if field == "processes":
+        return {raw.strip()} if raw.strip() else set()
+    try:
+        labels = json.loads(raw)
+    except ValueError:
+        return set()
+    if not isinstance(labels, list):
+        return set()
+    return {s.strip() for s in labels if isinstance(s, str) and s.strip()}
+
+
+def explore_tags(conn, *, project_id=None, user_id=None, host_id=None, client=None,
+                 start=None, end=None, period="started", scope="all", origin=None,
+                 search="", label_search="", size=25, pages=None, field=None, label=None):
+    """One filtered snapshot for Tags. With field + label, return its sessions instead."""
+    from collections import Counter
+    from datetime import date
+
+    if period not in ("started", "active") or scope not in ("all", "roots"):
+        raise ValueError("Invalid period or scope")
+    if origin and origin not in ORIGINS:
+        raise ValueError("Invalid origin")
+    if field is not None and (field not in _TAG_FIELDS or not label):
+        raise ValueError("Choose a label and its category")
+    if type(size) is not int or size not in (10, 25, 50, 100, 250):
+        raise ValueError("Invalid page size")
+    if pages is None:
+        pages = {}
+    if not isinstance(pages, dict) or any(
+        type(page) is not int or page < 1 for page in pages.values()
+    ):
+        raise ValueError("Invalid page")
+    for bound in (start, end):
+        if bound:
+            date.fromisoformat(bound)
+    if start and end and start > end:
+        raise ValueError("From must be on or before To")
+
+    # Match the dashboard's start filter by default. LAV-104 activity windows
+    # instead include sessions with messages in the local calendar range.
+    where, params = build_filters(
+        project_id=project_id, user_id=user_id, host_id=host_id, client=client,
+        start=start if period == "started" else None,
+        end=end if period == "started" else None, table_alias="c")
+    if period == "active":
+        clause, bounds = period_window_sql(parse_period_bound(start), parse_period_bound(end, end=True))
+        if clause:
+            where = _and_clause(where, clause)
+            params.extend(bounds)
+    if scope == "roots":
+        where = _and_clause(where, "COALESCE(c.parent_session_id, '') = ''")
+    if origin:
+        where = _and_clause(where, _origin_class_expr() + " = ?")
+        params.append(origin)
+    if search:
+        where = _and_clause(where, """(c.session_id, c.project_id) IN (
+            SELECT m.session_id, m.project_id FROM messages m
+            JOIN messages_fts ON messages_fts.rowid = m.id WHERE messages_fts MATCH ?)""")
+        params.append(search)
+
+    # Keep summaries and raw labels out of the session list. A session id can
+    # appear in more than one project, so deep links always include both keys.
+    columns = ("c.session_id, c.project_id, c.timestamp, c.project" if field else
+               "cm.session_id, cm.classification, cm.data_sensitivity")
+    rows = conn.execute(f"""
+        SELECT {columns}, cm.topics, cm.clients, cm.people, cm.process
+        FROM interactions c
+        LEFT JOIN interaction_metadata cm USING (session_id, project_id)
+        {_join_session_sources('c')}
+        {where}
+    """, params)
+
+    def page_of(items, category):
+        page = min(pages.get(category, 1), max(1, (len(items) + size - 1) // size))
+        return {"matched": len(items), "page": page,
+                "items": items[(page - 1) * size:page * size]}
+
+    if field:
+        idx = 4 + _TAG_FIELDS.index(field)
+        matches = [{"session_id": row[0], "project_id": row[1], "timestamp": row[2],
+                    "project": row[3]} for row in rows if label in _tag_labels(row[idx], field)]
+        matches.sort(key=lambda r: (r["timestamp"] or "", r["session_id"], r["project_id"]), reverse=True)
+        return page_of(matches, "sessions")
+
+    counts = {category: Counter() for category in _TAG_FIELDS}
+    classes, sensitivities = Counter(), Counter()
+    total = classified = 0
+    for sid, classification, sensitivity, *values in rows:
+        total += 1
+        if sid is None:
+            continue
+        classified += 1
+        classes[classification or "unknown"] += 1
+        sensitivities[sensitivity or "unknown"] += 1
+        for category, raw in zip(_TAG_FIELDS, values):
+            counts[category].update(_tag_labels(raw, category))
+
+    def ranked(counter, needle=""):
+        return [{"name": name, "count": n} for name, n in sorted(
+            ((name, n) for name, n in counter.items() if not needle or needle in name.casefold()),
+            key=lambda x: (-x[1], x[0].casefold(), x[0]))]
+
+    result = {"total": total, "classified": classified, "classes": ranked(classes),
+              "sensitivities": ranked(sensitivities)}
+    for category, counter in counts.items():
+        labels = ranked(counter, label_search.strip().casefold())
+        result[category] = dict(page_of(labels, category), total=len(counter))
+    return result
+
+
 def get_tagcloud_data(conn, project_id=None, user_id=None, host_id=None,
                        start_date=None, end_date=None, client_source=None):
     """Get frequency counts for topics, people, clients, processes.

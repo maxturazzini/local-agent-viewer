@@ -162,6 +162,76 @@
             .charts-row, .clouds-grid { grid-template-columns: 1fr; }
             body { padding: 12px; }
         }
+        [hidden] { display: none !important; }
+        .controls, .explore, dialog {
+            background: white; border-radius: 12px; padding: 18px 20px;
+            box-shadow: 0 2px 8px rgba(0,0,0,.06);
+        }
+        .controls { display:grid; grid-template-columns: repeat(6,minmax(0,1fr)); gap:14px; }
+        .actions, .explore, .pager, .detail-heading { display:flex; gap:8px; align-items:center; flex-wrap:wrap; }
+        .actions { align-self:end; }
+        #filters .actions button { flex:1; }
+        label { display:grid; gap:4px; min-width:0; color:#565e70; font-size:.78rem; font-weight:600; }
+        button, select, input {
+            font:inherit; font-size:.84rem; padding:8px 10px; color:#1e2c47; background:white;
+            min-width:0; border:1px solid #dce1ea; border-radius:8px;
+        }
+        select, button { cursor:pointer; }
+        select, input, .actions button { min-height:38px; }
+        button:hover:not(:disabled), select:hover:not(:disabled) { border-color:var(--dodger-blue); }
+        button:disabled, select:disabled { cursor:default; opacity:.6; }
+        button.primary { background:var(--dodger-blue); color:white; }
+        #feedback, .explore p, .pager { font-size:.82rem; color:#525e70; }
+        #feedback { margin:12px 0 18px; }
+        #feedback.error { color:#b91b36; }
+        .explore { gap:16px; margin-bottom:16px; align-items:end; }
+        .explore p { flex:1; min-width:190px; align-self:center; }
+        .explore label:first-of-type { width:min(310px,100%); }
+        .explore input[type=search] { width:100%; }
+        .privacy { display:flex; align-items:center; gap:9px; cursor:pointer; min-height:38px; }
+        .privacy input {
+            appearance:none; width:38px; height:22px; min-height:22px; padding:3px;
+            border:0; border-radius:12px; background:#748096; cursor:pointer;
+        }
+        .privacy input::before {
+            content:""; display:block; width:16px; height:16px; border-radius:50%; background:white;
+        }
+        .privacy input:checked { background:var(--dodger-blue); }
+        .privacy input:checked::before { transform:translateX(16px); }
+        .privacy small { display:block; font-size:.72rem; font-weight:400; }
+        @media (forced-colors:active) { .privacy input { appearance:auto; } }
+        .pager { margin-top:14px; justify-content:space-between; }
+        .pager button { padding:5px 10px; }
+        .pager input { width:80px; min-height:30px; padding:5px; }
+        .pager form { display:flex; align-items:center; gap:5px; flex-wrap:wrap; }
+        .cloud-card, .chart-card { min-width:0; }
+        .tag-cloud, .process-list { overflow:auto; max-height:430px; align-content:start; }
+        .tag-item, .process-item { border:0; text-align:left; max-width:100%; overflow-wrap:anywhere; }
+        .tag-item { white-space:normal; }
+        .tag-item:hover { transform:none; }
+        .tag-item small { font-size:.73rem; font-weight:700; margin-left:6px; }
+        .bar-label { width:155px; overflow-wrap:anywhere; }
+        .bar-fill { min-width:2px; padding:0; }
+        .cls-content_production { background:#7b55c4; }
+        .cls-marketing { background:#eb77ae; }
+        .cls-operations { background:#007e88; }
+        .cls-unknown, .sens-unknown { background:var(--dark-gray); }
+        dialog { margin:auto; width:min(640px,95vw); max-height:85vh; border:none; }
+        dialog::backdrop { background:#13244a70; }
+        .detail-heading { justify-content:space-between; }
+        .detail-heading h3 { flex:1; overflow-wrap:anywhere; }
+        #sessionList { max-height:55vh; overflow:auto; margin:16px 0; }
+        #sessionList a { display:block; padding:12px 0; border-top:1px solid #eee; color:var(--dodger-blue); overflow-wrap:anywhere; }
+        @media (max-width:1100px) { .controls { grid-template-columns:repeat(3,minmax(0,1fr)); } }
+        @media (max-width:768px) {
+            .controls { grid-template-columns:repeat(2,minmax(0,1fr)); padding:12px; gap:10px; }
+            .header, .header-left, .main-nav { flex-wrap:wrap; gap:8px; }
+            .header { padding:14px; }
+            .main-nav-link { padding:6px 8px; }
+            .bar-label { width:115px; }
+            .actions button { padding:6px; }
+            .stat-card { min-width:124px; }
+        }
     </style>
 </head>
 <body>
@@ -191,6 +261,35 @@
         </nav>
     </div>
 
+    <form id="filters" class="controls">
+        <label>Project<select id="projectFilter" name="project_id"><option value="">All projects</option></select></label>
+        <label>User<select id="userFilter" name="user_id"><option value="">All users</option></select></label>
+        <label>Host<select id="hostFilter" name="host_id"><option value="">All hosts</option></select></label>
+        <label>Source<select id="sourceFilter" name="client"><option value="">All sources</option></select></label>
+        <label>Origin<select name="origin">
+            <option value="">All origins</option><option value="interactive">Interactive</option>
+            <option value="relayed">Relayed</option><option value="automated">Automated</option>
+            <option value="harness">Harness</option><option value="unknown">Unknown</option>
+        </select></label>
+        <label>Sessions<select name="scope">
+            <option value="all">Include subagents</option><option value="roots">Top-level only</option>
+        </select></label>
+        <label>Date range<select id="preset">
+            <option value="all">All time</option><option value="1">Today</option>
+            <option value="7">Last 7 days</option><option value="30">Last 30 days</option>
+            <option value="90">Last 90 days</option><option value="month">This month</option>
+            <option value="custom">Custom range</option>
+        </select></label>
+        <label>Period counts<select name="period">
+            <option value="started">Started in range</option><option value="active">Active in range</option>
+        </select></label>
+        <label>From<input type="date" name="start" id="startDate"></label>
+        <label>To<input type="date" name="end" id="endDate"></label>
+        <label>Search messages<input type="search" name="search" placeholder="Full-text search…" autocomplete="off"></label>
+        <div class="actions"><button type="submit" class="primary">Apply</button><button type="reset">Clear</button></div>
+    </form>
+    <p id="feedback" role="status">Loading filters…</p>
+    <main id="results" hidden>
     <div class="stats-bar" id="statsBar">
         <div class="stat-card"><div class="label">Classified</div><div class="value blue" id="statClassified">-</div></div>
         <div class="stat-card"><div class="label">Total</div><div class="value" id="statTotal">-</div></div>
@@ -209,33 +308,54 @@
         </div>
     </div>
 
+    <div class="explore">
+        <p>Each label counts once per session. Select it to inspect matching interactions. Label search covers every page and leaves the charts above unchanged.</p>
+        <label>Find labels<input type="search" id="labelSearch" placeholder="Topics, clients, people or processes…" autocomplete="off"></label>
+        <label>Top N · page size<select id="pageSize">
+            <option value="10">10 per page</option><option value="25" selected>25 per page</option>
+            <option value="50">50 per page</option><option value="100">100 per page</option>
+            <option value="250">250 per page</option>
+        </select></label>
+        <label class="privacy">
+            <input id="privacy" type="checkbox" role="switch" checked autocomplete="off"
+                   aria-label="Privacy" aria-describedby="privacyScope">
+            <span>Privacy<small id="privacyScope">Mask Clients and People</small></span>
+        </label>
+    </div>
     <div class="clouds-grid">
         <div class="cloud-card">
             <h3>Topics <span class="count" id="topicsCount"></span></h3>
             <div class="tag-cloud" id="topicsCloud"><div class="loading">Loading...</div></div>
+            <div class="pager" id="topicsPager"></div>
         </div>
         <div class="cloud-card">
             <h3>Clients <span class="count" id="clientsCount"></span></h3>
             <div class="tag-cloud" id="clientsCloud"><div class="loading">Loading...</div></div>
+            <div class="pager" id="clientsPager"></div>
         </div>
         <div class="cloud-card">
             <h3>People <span class="count" id="peopleCount"></span></h3>
             <div class="tag-cloud" id="peopleCloud"><div class="loading">Loading...</div></div>
+            <div class="pager" id="peoplePager"></div>
         </div>
         <div class="cloud-card">
             <h3>Processes <span class="count" id="processesCount"></span></h3>
             <div class="process-list" id="processesCloud"><div class="loading">Loading...</div></div>
+            <div class="pager" id="processesPager"></div>
         </div>
     </div>
 
+    </main>
+    <dialog id="details" aria-labelledby="detailTitle">
+        <div class="detail-heading">
+            <h3 id="detailTitle"></h3>
+            <form method="dialog"><button>Close</button></form>
+        </div>
+        <div id="sessionList"></div>
+        <div class="pager" id="sessionPager"></div>
+    </dialog>
     <script>
     (function() {
-        var API = '';
-
-        function fetchJSON(url) {
-            return fetch(API + url).then(function(r) { return r.json(); });
-        }
-
         function renderBars(containerId, items, cssPrefix, maxVal) {
             var el = document.getElementById(containerId);
             el.textContent = '';
@@ -250,15 +370,15 @@
 
                 var label = document.createElement('div');
                 label.className = 'bar-label';
-                label.textContent = item.classification || item.data_sensitivity || '';
+                label.textContent = item.name;
 
                 var track = document.createElement('div');
                 track.className = 'bar-track';
 
                 var fill = document.createElement('div');
-                fill.className = 'bar-fill ' + cssPrefix + '-' + (item.classification || item.data_sensitivity || '');
+                fill.className = 'bar-fill ' + cssPrefix + '-' + item.name;
                 var pct = max > 0 ? (item.count / max * 100) : 0;
-                fill.style.width = Math.max(pct, 5) + '%';
+                fill.style.width = pct + '%';
 
                 var countDiv = document.createElement('div');
                 countDiv.className = 'bar-count';
@@ -280,90 +400,280 @@
             return minSize + ratio * (maxSize - minSize);
         }
 
-        function renderCloud(containerId, items, cssClass) {
-            var el = document.getElementById(containerId);
-            el.textContent = '';
-            if (!items || items.length === 0) {
-                el.textContent = 'No data';
-                return;
-            }
-            var maxCount = items[0].count;
-            items.forEach(function(item) {
-                var tag = document.createElement('span');
-                tag.className = 'tag-item ' + cssClass;
-                tag.textContent = item.name;
-                tag.title = item.count + ' interactions';
-                var size = sizeForCount(item.count, maxCount);
-                tag.style.fontSize = size + 'rem';
-                tag.addEventListener('click', function() {
-                    window.location.href = 'interactions.html?topic=' + encodeURIComponent(item.name);
-                });
-                el.appendChild(tag);
-            });
+        const $ = id => document.getElementById(id);
+        const form = $('filters');
+        const dialog = $('details');
+        const fields = {topics:'topic', clients:'client', people:'person', processes:'process'};
+        const privacy = $('privacy');
+        const privacyKey = 'lav.tags.privacy';
+        const aliases = {clients:new Map(), people:new Map()};
+        const originalNames = new WeakMap();
+        try { privacy.checked = localStorage.getItem(privacyKey) !== 'off'; } catch {}
+
+        function displayLabel(field, name) {
+            const names = aliases[field];
+            if (!privacy.checked || !names) return name;
+            if (!names.has(name)) names.set(name, names.size + 1);
+            return (field === 'clients' ? 'Client ' : 'Person ') + names.get(name);
         }
 
-        function renderProcesses(containerId, items) {
-            var el = document.getElementById(containerId);
-            el.textContent = '';
-            if (!items || items.length === 0) {
-                el.textContent = 'No data';
-                return;
+        function updatePrivacy() {
+            for (const field of Object.keys(aliases)) {
+                for (const button of $(field + 'Cloud').querySelectorAll('button')) {
+                    button.firstChild.textContent = displayLabel(field, originalNames.get(button));
+                }
             }
-            items.slice(0, 30).forEach(function(item) {
-                var row = document.createElement('div');
-                row.className = 'process-item';
-
-                var countSpan = document.createElement('span');
-                countSpan.className = 'process-count';
-                countSpan.textContent = item.count;
-
-                var nameSpan = document.createElement('span');
-                nameSpan.className = 'process-name';
-                nameSpan.textContent = item.name;
-
-                row.appendChild(countSpan);
-                row.appendChild(nameSpan);
-                el.appendChild(row);
-            });
+            // Discard any previous label in the dialog, including pending requests.
+            detailRevision++;
+            dialog.close();
+            $('detailTitle').textContent = '';
+            $('sessionList').replaceChildren();
+            $('sessionPager').replaceChildren();
         }
-
-        Promise.all([
-            fetchJSON('/api/classifications/stats'),
-            fetchJSON('/api/classifications/tagcloud')
-        ]).then(function(results) {
-            var stats = results[0];
-            var cloud = results[1];
-
-            // Stats bar
-            var classified = stats.total_classified || 0;
-            var total = stats.total_interactions || 0;
-            var coverage = total > 0 ? Math.round(classified / total * 100) : 0;
-            var uniqueTopics = cloud.topics ? cloud.topics.length : 0;
-
-            document.getElementById('statClassified').textContent = classified;
-            document.getElementById('statTotal').textContent = total;
-            document.getElementById('statCoverage').textContent = coverage + '%';
-            document.getElementById('statTopics').textContent = uniqueTopics;
-            document.getElementById('subtitleText').textContent =
-                classified + ' classified out of ' + total + ' interactions';
-
-            // Classification bars
-            renderBars('classificationBars', stats.by_classification, 'cls');
-
-            // Sensitivity bars
-            renderBars('sensitivityBars', stats.by_sensitivity, 'sens');
-
-            // Tag clouds
-            document.getElementById('topicsCount').textContent = '(' + (cloud.topics || []).length + ')';
-            document.getElementById('clientsCount').textContent = '(' + (cloud.clients || []).length + ')';
-            document.getElementById('peopleCount').textContent = '(' + (cloud.people || []).length + ')';
-            document.getElementById('processesCount').textContent = '(' + (cloud.processes || []).length + ')';
-
-            renderCloud('topicsCloud', cloud.topics || [], 'tag-topic');
-            renderCloud('clientsCloud', cloud.clients || [], 'tag-client');
-            renderCloud('peopleCloud', cloud.people || [], 'tag-person');
-            renderProcesses('processesCloud', cloud.processes || []);
+        privacy.onchange = () => {
+            updatePrivacy();
+            try { localStorage.setItem(privacyKey, privacy.checked ? 'on' : 'off'); } catch {}
+        };
+        window.addEventListener('storage', event => {
+            if (event.key !== privacyKey && event.key !== null) return;
+            privacy.checked = event.newValue !== 'off';
+            updatePrivacy();
         });
+        const sources = {
+            claude_code:'Claude Code', codex_cli:'Codex CLI', cowork_desktop:'Claude Desktop',
+            cowork_remote:'Cowork Remote', chatgpt:'ChatGPT', claude_ai:'Claude.ai',
+            chatgpt_work_desktop:'ChatGPT Work Desktop', codex_desktop:'Codex Desktop',
+            codex_vscode:'Codex (VS Code)', codex_local:'Codex (local)'
+        };
+        let filters = {}, pages = {}, revision = 0, detailRevision = 0, debounce;
+        const fmt = n => n.toLocaleString();
+
+        async function get(url, options = {}) {
+            const response = await fetch(url, {cache:'no-store', ...options});
+            if (!response.ok) throw new Error('HTTP ' + response.status);
+            return response.json();
+        }
+
+        function explore(payload) {
+            return get('/api/classifications/explore', {
+                method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(payload)
+            });
+        }
+
+        function feedback(message, error = false) {
+            $('feedback').textContent = message;
+            $('feedback').classList.toggle('error', error);
+        }
+
+        function fill(id, rows, value, label) {
+            const select = $(id);
+            rows.forEach(row => select.add(new Option(label(row), value(row))));
+            select.disabled = rows.length <= 1;
+        }
+
+        async function init() {
+            try {
+                const [projects, users, hosts] = await Promise.all(
+                    ['projects','users','hosts'].map(name => get('/api/' + name)));
+                fill('projectFilter', projects, p => p.id, p => p.name);
+                fill('userFilter', users, u => u.id, u => u.display_name || u.username);
+                fill('hostFilter', hosts, h => h.id, h => h.hostname);
+                const active = [...new Set(projects.flatMap(p => p.sources || []))].sort();
+                fill('sourceFilter', active, s => s, s => sources[s] || s);
+                apply();
+            } catch {
+                feedback('Unable to load filter options. Reload the page to retry.', true);
+            }
+        }
+
+        function preset() {
+            const range = $('preset').value;
+            if (range === 'custom') { $('startDate').focus(); return; }
+            const now = new Date();
+            const from = new Date(now);
+            const isoDay = d => new Date(d.getTime() - d.getTimezoneOffset()*60000).toISOString().slice(0,10);
+            if (range === 'month') from.setDate(1);
+            else if (range !== 'all') from.setDate(now.getDate() - Number(range) + 1);
+            $('startDate').value = range === 'all' ? '' : isoDay(from);
+            $('endDate').value = range === 'all' ? '' : isoDay(now);
+        }
+
+        function apply() {
+            clearTimeout(debounce);
+            filters = {};
+            for (const [key, value] of new FormData(form)) {
+                if (value.trim()) filters[key] = key.endsWith('_id') ? Number(value) : value.trim();
+            }
+            if (filters.start && filters.end && filters.start > filters.end) {
+                revision++;
+                $('results').hidden = true;
+                $('subtitleText').textContent = 'Invalid range';
+                feedback('From must be on or before To.', true);
+                return;
+            }
+            pages = {};
+            refresh();
+        }
+
+        function pager(el, data, size, change) {
+            el.replaceChildren();
+            if (!data.matched) return;
+            const start = (data.page - 1) * size;
+            const range = document.createElement('span');
+            range.textContent = fmt(start + 1) + '–' + fmt(start + data.items.length) + ' of ' + fmt(data.matched);
+            el.append(range);
+            if (data.matched <= size) return;
+            const nav = document.createElement('div');
+            nav.className = 'actions';
+            const last = Math.ceil(data.matched / size);
+            const jump = document.createElement('form');
+            const number = document.createElement('input');
+            number.type = 'number';
+            number.min = 1;
+            number.max = last;
+            number.required = true;
+            number.value = data.page;
+            number.setAttribute('aria-label', 'Page number');
+            const go = document.createElement('button');
+            go.textContent = 'Go';
+            jump.append('Page ', number, ' of ' + fmt(last), go);
+            jump.onsubmit = event => {
+                event.preventDefault();
+                if (number.valueAsNumber !== data.page) change(number.valueAsNumber);
+            };
+            el.append(jump);
+            for (const [caption, page] of [['First',1],['Prev',data.page-1],['Next',data.page+1],['Last',last]]) {
+                const button = document.createElement('button');
+                button.textContent = caption;
+                button.disabled = page < 1 || page > last || page === data.page;
+                button.onclick = () => change(page);
+                nav.append(button);
+            }
+            el.append(nav);
+        }
+
+        function renderCloud(field, data, size) {
+            const cloud = $(field + 'Cloud');
+            const count = $(field + 'Count');
+            count.textContent = fmt(data.total) + ' unique' +
+                (data.matched !== data.total ? ' · ' + fmt(data.matched) + ' matching' : '');
+            cloud.replaceChildren();
+            if (!data.items.length) cloud.textContent = data.total ? 'No matching labels' : 'No labels in this selection';
+            for (const item of data.items) {
+                const tag = document.createElement('button');
+                tag.title = fmt(item.count) + ' sessions · View interactions';
+                tag.onclick = () => {
+                    if (!$('results').hasAttribute('aria-busy')) inspect(field, item.name);
+                };
+                if (field === 'processes') {
+                    tag.className = 'process-item';
+                    const number = document.createElement('span');
+                    number.className = 'process-count';
+                    number.textContent = fmt(item.count);
+                    const name = document.createElement('span');
+                    name.className = 'process-name';
+                    name.textContent = item.name;
+                    tag.append(number, name);
+                } else {
+                    tag.className = 'tag-item tag-' + fields[field];
+                    tag.style.fontSize = sizeForCount(item.count, data.items[0].count) + 'rem';
+                    if (aliases[field]) originalNames.set(tag, item.name);
+                    tag.textContent = displayLabel(field, item.name);
+                    const number = document.createElement('small');
+                    number.textContent = fmt(item.count);
+                    tag.append(number);
+                }
+                cloud.append(tag);
+            }
+            cloud.scrollTop = 0;
+            pager($(field+'Pager'), data, size, page => {
+                pages[field] = page;
+                refresh(field);
+            });
+        }
+
+        async function refresh(scrollToField) {
+            const request = ++revision;
+            const size = Number($('pageSize').value);
+            const label_search = $('labelSearch').value.trim();
+            feedback('Updating counts…');
+            $('results').setAttribute('aria-busy','true');
+            try {
+                const data = await explore({...filters, label_search, size, pages});
+                if (request !== revision) return;
+                const {classified, total} = data;
+                $('statClassified').textContent = fmt(classified);
+                $('statTotal').textContent = fmt(total);
+                $('statCoverage').textContent = total ? (100 * classified / total).toFixed(1) + '%' : '—';
+                $('statTopics').textContent = fmt(data.topics.total);
+                $('subtitleText').textContent = fmt(classified) + ' classified out of ' + fmt(total) + ' sessions';
+                renderBars('classificationBars', data.classes, 'cls');
+                renderBars('sensitivityBars', data.sensitivities, 'sens');
+                for (const field of Object.keys(fields)) renderCloud(field, data[field], size);
+                const scope = filters.scope === 'roots' ? 'Top-level sessions only.' : 'Subagents count separately.';
+                const time = filters.period === 'active' ? 'Message activity on local dates, with start as fallback for empty sessions.' :
+                    'Session start dates (UTC), as in Dashboard.';
+                feedback(!total ? 'No sessions match these filters.' : !classified ?
+                    'No classified sessions in this selection. Try another date range.' : scope + ' ' + time);
+                $('results').hidden = false;
+                if (scrollToField) $(scrollToField+'Cloud').parentElement.scrollIntoView({block:'nearest'});
+            } catch {
+                if (request !== revision) return;
+                $('results').hidden = true;
+                $('subtitleText').textContent = 'Unable to load data';
+                feedback('Could not load Tags. Check the date range and full-text query, then apply again.', true);
+            } finally {
+                if (request === revision) $('results').removeAttribute('aria-busy');
+            }
+        }
+
+        async function inspect(field, label, page = 1) {
+            const request = ++detailRevision;
+            const list = $('sessionList');
+            $('detailTitle').textContent = field[0].toUpperCase() + field.slice(1) + ' · ' + displayLabel(field, label);
+            list.textContent = 'Loading sessions…';
+            $('sessionPager').replaceChildren();
+            if (!dialog.open) dialog.showModal();
+            try {
+                const data = await explore({...filters, field, label, size:25, pages:{sessions:page}});
+                if (request !== detailRevision || !dialog.open) return;
+                list.textContent = data.matched ? '' : 'No matching sessions';
+                for (const session of data.items) {
+                    const a = document.createElement('a');
+                    const url = new URLSearchParams({session:session.session_id, project_id:session.project_id});
+                    a.href = 'interactions.html?' + url;
+                    a.target = '_blank';
+                    a.rel = 'noopener noreferrer';
+                    a.textContent = [new Date(session.timestamp).toLocaleString(), session.project,
+                        session.session_id.slice(-10)].join(' · ') + ' ↗';
+                    list.append(a);
+                }
+                list.scrollTop = 0;
+                pager($('sessionPager'), data, 25, p => inspect(field,label,p));
+            } catch {
+                if (request === detailRevision) list.textContent = 'Could not load matching sessions. Please retry.';
+            }
+        }
+
+        form.onsubmit = event => { event.preventDefault(); apply(); };
+        form.onchange = event => {
+            if (event.target === $('preset')) preset();
+            if (event.target.type === 'date') $('preset').value = 'custom';
+            if (event.target.type !== 'search') apply();
+        };
+        form.onreset = () => {
+            $('labelSearch').value = '';
+            $('pageSize').value = '25';
+            setTimeout(apply, 0);
+        };
+        $('labelSearch').oninput = () => {
+            revision++;
+            clearTimeout(debounce);
+            pages = {};
+            debounce = setTimeout(() => refresh(), 300);
+        };
+        $('pageSize').onchange = () => { clearTimeout(debounce); pages = {}; refresh(); };
+        init();
     })();
 
     // Sync button
@@ -372,7 +682,8 @@
         btn.classList.add('syncing');
         btn.textContent = 'Syncing...';
         try {
-            await fetch('/api/sync', { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify({scope:'all'}) });
+            const response = await fetch('/api/sync', { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify({scope:'all'}) });
+            if (!response.ok) throw new Error('Sync failed');
             btn.textContent = 'Done!';
             setTimeout(() => { btn.textContent = 'Sync'; btn.classList.remove('syncing'); location.reload(); }, 2000);
         } catch(e) {

@@ -3263,7 +3263,7 @@
         var urlParams = new URLSearchParams(window.location.search);
         var sessionParam = urlParams.get('session');
         if (sessionParam) {
-            openInteraction(sessionParam);
+            openInteraction(sessionParam, urlParams.get('project_id'));
         }
     }
 

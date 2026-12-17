@@ -340,6 +340,16 @@ Every query supports four independent dimensions:
 | **Host** | Which machine |
 | **Source** | Which agent (claude_code, codex_cli, cowork_desktop, cowork_remote, chatgpt, claude_ai) |
 
+### Tags & Classification
+
+Open `/tags.html` to explore existing SQL classifications. Start with **All time** or choose a preset or custom date range. Project, user, host, source, origin, session scope and message search filter the whole page. Use **Apply** after entering a full-text query. **Clear** restores the all-time view.
+
+- **Started in range** uses the Dashboard session-start filter (UTC). **Active in range** includes sessions with messages during the selected local calendar days. Sessions without messages use their start date.
+- **Include subagents** counts each session and project pair separately. **Top-level only** excludes sessions with a parent. Coverage is the share of selected sessions with SQL metadata. The charts and labels describe those classified sessions.
+- **Find labels** looks across every page of topics, clients, people and processes. It leaves coverage and charts unchanged. Each distinct trimmed label counts once per session and project pair. Process names are the classifier's exact strings. Similar spellings remain separate.
+- **Top N** sets the page size from 10 to 250, initially 25. Each category shows its full distinct count and has independent paging and a page number box. Select any label to see matching sessions, then open a session in Interactions.
+- **Privacy** starts on and replaces Clients and People names with numbered aliases in the tag lists and session dialog headings. Aliases stay consistent across filters and pages until reload. The browser remembers the switch setting for this site. This is a display preference. API data, search text, other categories and the original transcripts remain unchanged.
+
 ### Search
 - **Full-text search** via SQLite FTS5 — fast, no external dependencies
 - **Semantic search** via Qdrant vector DB (optional, layer 3)
@@ -613,17 +623,26 @@ launchctl load ~/Library/LaunchAgents/com.aimax.lav-server.plist
 | `/api/sync` | POST | Trigger sync |
 | `/api/sync/status` | GET | Sync progress |
 | `/api/classifications/stats` | GET | Classification aggregations |
-| `/api/classifications/tagcloud` | GET | Topic/people/client frequencies |
+| `/api/classifications/tagcloud` | GET | Legacy top 100 topics, people, clients and processes |
+| `/api/classifications/explore` | POST | Read-only Tags snapshot or sessions for an exact label |
 | `/api/interaction/{id}/metadata` | GET | Classification metadata |
 | `/api/kb/*` | GET/POST | Qdrant knowledge base |
 
 ### Query filters
 
-All dashboard endpoints accept:
+Dashboard GET filters use query parameters.
 
 ```
 ?project=myProject&user=john&host=laptop&client=claude_code&start=2026-01-01&end=2026-03-01
 ```
+
+The Tags explorer takes JSON to keep label names and search terms out of request URLs. All fields are optional. Use numeric `project_id`, `user_id`, `host_id`, and string `client`, `origin`, `start`, `end`, `period` (started or active), `scope` (all or roots), `search` (FTS5 messages) and `label_search` (case-insensitive substring). For example:
+
+```json
+{"scope":"roots","period":"active","start":"2026-03-01","size":50,"pages":{"topics":2}}
+```
+
+Set `field` to `topics`, `clients`, `people` or `processes` and supply the exact `label` for a session list using the same scope filters. Use `pages.sessions` to advance. Page numbers start at 1.
 
 </details>
 
