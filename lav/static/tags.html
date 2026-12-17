@@ -233,6 +233,8 @@
             .stat-card { min-width:124px; }
         }
     </style>
+    <link rel="stylesheet" href="date-picker.css">
+    <script src="date-picker.js"></script>
 </head>
 <body>
     <div class="header">
@@ -261,7 +263,7 @@
         </nav>
     </div>
 
-    <form id="filters" class="controls">
+    <form id="filters" class="controls" novalidate>
         <label>Project<select id="projectFilter" name="project_id"><option value="">All projects</option></select></label>
         <label>User<select id="userFilter" name="user_id"><option value="">All users</option></select></label>
         <label>Host<select id="hostFilter" name="host_id"><option value="">All hosts</option></select></label>
@@ -274,17 +276,10 @@
         <label>Sessions<select name="scope">
             <option value="all">Include subagents</option><option value="roots">Top-level only</option>
         </select></label>
-        <label>Date range<select id="preset">
-            <option value="all">All time</option><option value="1">Today</option>
-            <option value="7">Last 7 days</option><option value="30">Last 30 days</option>
-            <option value="90">Last 90 days</option><option value="month">This month</option>
-            <option value="custom">Custom range</option>
-        </select></label>
+        <div id="dateFilter" class="date-picker-container"></div>
         <label>Period counts<select name="period">
             <option value="started">Started in range</option><option value="active">Active in range</option>
         </select></label>
-        <label>From<input type="date" name="start" id="startDate"></label>
-        <label>To<input type="date" name="end" id="endDate"></label>
         <label>Search messages<input type="search" name="search" placeholder="Full-text search…" autocomplete="off"></label>
         <div class="actions"><button type="submit" class="primary">Apply</button><button type="reset">Clear</button></div>
     </form>
@@ -486,17 +481,7 @@
             }
         }
 
-        function preset() {
-            const range = $('preset').value;
-            if (range === 'custom') { $('startDate').focus(); return; }
-            const now = new Date();
-            const from = new Date(now);
-            const isoDay = d => new Date(d.getTime() - d.getTimezoneOffset()*60000).toISOString().slice(0,10);
-            if (range === 'month') from.setDate(1);
-            else if (range !== 'all') from.setDate(now.getDate() - Number(range) + 1);
-            $('startDate').value = range === 'all' ? '' : isoDay(from);
-            $('endDate').value = range === 'all' ? '' : isoDay(now);
-        }
+        const datePicker = createDatePicker($('dateFilter'), 'all', apply);
 
         function apply() {
             clearTimeout(debounce);
@@ -504,6 +489,8 @@
             for (const [key, value] of new FormData(form)) {
                 if (value.trim()) filters[key] = key.endsWith('_id') ? Number(value) : value.trim();
             }
+            if (datePicker.value.startDate) filters.start = datePicker.value.startDate;
+            if (datePicker.value.endDate) filters.end = datePicker.value.endDate;
             if (filters.start && filters.end && filters.start > filters.end) {
                 revision++;
                 $('results').hidden = true;
@@ -657,14 +644,12 @@
 
         form.onsubmit = event => { event.preventDefault(); apply(); };
         form.onchange = event => {
-            if (event.target === $('preset')) preset();
-            if (event.target.type === 'date') $('preset').value = 'custom';
             if (event.target.type !== 'search') apply();
         };
         form.onreset = () => {
             $('labelSearch').value = '';
             $('pageSize').value = '25';
-            setTimeout(apply, 0);
+            setTimeout(() => datePicker.set('all'), 0);
         };
         $('labelSearch').oninput = () => {
             revision++;

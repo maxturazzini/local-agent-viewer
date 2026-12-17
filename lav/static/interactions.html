@@ -249,6 +249,46 @@
             color: var(--dim-gray);
         }
 
+        /* LAV-115: cost range and sortable headers */
+        .cost-filter { position:relative; }
+        #costButton { display:flex; align-items:center; gap:7px; color:#294265; white-space:nowrap; }
+        #costButton::after { content:"▾"; }
+        #costButton[aria-expanded=true], #costButton.active { color:var(--dodger-blue); border-color:var(--dodger-blue); background:#eef4ff; }
+        #costPopover {
+            position:absolute; z-index:40; top:calc(100% + 8px); left:0;
+            width:min(320px,calc(100vw - 28px)); padding:16px;
+            border:1px solid #dfe6f2; border-radius:12px; background:white;
+            box-shadow:0 10px 32px #10264824;
+        }
+        .cost-heading, .cost-fields, .cost-actions { display:flex; justify-content:space-between; align-items:center; gap:10px; }
+        .cost-heading { font-size:.9rem; }
+        #costHint { font-size:.75rem; color:#56677d; margin:4px 0 14px; }
+        .cost-fields label { min-width:0; flex:1; font-weight:600; font-size:.73rem; color:#526078; }
+        .cost-fields input { display:block; width:100%; min-width:0; margin-top:4px; padding:7px; font-size:.9rem; }
+        .range-track { position:relative; height:36px; margin:9px 0; }
+        .range-track::before { content:""; position:absolute; inset:16px 9px; border-radius:4px;
+            background:linear-gradient(to right,#dde4ee var(--lo),var(--dodger-blue) var(--lo) var(--hi),#dde4ee var(--hi)); }
+        .range-track input { position:absolute; top:0; left:0; width:100%; height:36px; margin:0;
+            pointer-events:none; appearance:none; border:none; background:transparent; }
+        .range-track input::-webkit-slider-thumb { appearance:none; width:18px; height:18px;
+            border:2px solid var(--dodger-blue); background:white; border-radius:50%; cursor:grab; pointer-events:auto; box-shadow:0 1px 5px #12274e30; }
+        .range-track input::-moz-range-thumb { box-sizing:border-box; width:18px; height:18px;
+            border:2px solid var(--dodger-blue); background:white; border-radius:50%; cursor:grab; pointer-events:auto; }
+        .range-track input:focus-visible { z-index:3; outline:2px solid var(--dodger-blue); outline-offset:1px; border-radius:6px; }
+        .range-track input:disabled { visibility:hidden; }
+        .cost-actions button { padding:7px 13px; }
+        .col-sort { display:flex; align-items:center; justify-content:flex-start; gap:3px; width:100%;
+            text-transform:inherit; letter-spacing:inherit; color:inherit; font:inherit; text-align:left;
+            border:0; padding:3px 4px 3px 0; background:none; cursor:pointer; }
+        .col-sort span { min-width:0; text-overflow:ellipsis; overflow:hidden; }
+        .col-sort::after { content:'↕'; font-size:12px; opacity:.5; }
+        .col-sort:hover::after { opacity:1; }
+        [aria-sort=ascending] > .col-sort::after { content:'↑'; opacity:1; }
+        [aria-sort=descending] > .col-sort::after { content:'↓'; opacity:1; }
+        .col-sort:focus-visible { outline:2px solid var(--dodger-blue); outline-offset:-2px; }
+        .mobile-sort { display:none; }
+        @media (max-width:900px) { .mobile-sort { display:flex; align-items:center; gap:7px; } }
+
         /* ===== STATS BAR ===== */
         .stats-bar {
             display: flex;
@@ -282,13 +322,13 @@
             background: var(--white);
             border-radius: 8px;
             box-shadow: 0 2px 8px rgba(0,0,0,0.06);
-            overflow: hidden;
+            overflow-x: auto;
         }
 
         .interaction-header {
             display: grid;
             grid-template-columns: 140px 1fr 100px 100px 90px 100px 90px 90px 80px 70px 90px 100px;
-            gap: 8px;
+            gap: 12px;
             padding: 10px 16px;
             border-bottom: 2px solid var(--light-gray);
             font-size: 0.75rem;
@@ -1105,6 +1145,8 @@
             .search-input { min-width: auto; }
         }
     </style>
+    <link rel="stylesheet" href="date-picker.css">
+    <script src="date-picker.js"></script>
 </head>
 <body>
 
@@ -1164,15 +1206,32 @@
         </div>
         <div class="filter-group" style="flex: 1;">
             <span class="filter-label">Search</span>
-            <input type="text" class="filter-input search-input" id="searchInput" placeholder="Full-text search...">
+            <input type="text" class="filter-input search-input" id="searchInput" aria-label="Full-text search" placeholder="Search, e.g. workshop -codex" title="Exclude a word with -codex or a phrase with -&quot;two words&quot;">
         </div>
-        <div class="filter-group">
-            <span class="filter-label">From</span>
-            <input type="date" class="filter-input" id="startDate">
+        <div id="dateFilter" class="date-picker-container"></div>
+        <div class="filter-group cost-filter" id="costFilter">
+            <button type="button" class="filter-select" id="costButton" aria-controls="costPopover" aria-expanded="false">Cost · Any</button>
+            <form id="costPopover" hidden aria-label="Cost range">
+                <div class="cost-heading"><b>Cost per interaction</b><span class="filter-label">USD</span></div>
+                <p id="costHint" role="status">Loading range…</p>
+                <div class="cost-fields">
+                    <label>Minimum ($)<input class="filter-input" type="number" step="0.01" min="0" placeholder="0.00" id="minCost" inputmode="decimal"></label>
+                    <label>Maximum ($)<input class="filter-input" type="number" step="0.01" min="0" placeholder="No limit" id="maxCost" inputmode="decimal"></label>
+                </div>
+                <div class="range-track" id="costTrack">
+                    <input type="range" min="0" max="1000" id="minHandle" aria-label="Minimum cost in dollars">
+                    <input type="range" min="0" max="1000" id="maxHandle" aria-label="Maximum cost in dollars">
+                </div>
+                <div class="cost-actions">
+                    <button class="btn btn-secondary" type="button" id="resetCost">Any cost</button>
+                    <button class="btn" type="submit">Apply</button>
+                </div>
+            </form>
         </div>
-        <div class="filter-group">
-            <span class="filter-label">To</span>
-            <input type="date" class="filter-input" id="endDate">
+        <div class="mobile-sort">
+            <label class="filter-label" for="mobileSort">Sort by</label>
+            <select class="filter-select" id="mobileSort"></select>
+            <button type="button" class="btn btn-secondary" id="mobileOrder">Descending</button>
         </div>
         <button class="btn" id="searchBtn">Search</button>
         <button class="btn btn-secondary" id="clearBtn">Clear</button>
@@ -1205,7 +1264,7 @@
          reused for the "expand to popup" path. -->
     <div class="workspace-split workspace-split--closed" id="workspaceSplit">
         <div class="interactions-container">
-            <div class="interaction-header" id="interactionHeader">
+            <div class="interaction-header" id="interactionHeader" role="row">
                 <div data-col="timestamp">Timestamp</div>
                 <div data-col="summary">Summary</div>
                 <div data-col="project">Project</div>
@@ -1372,7 +1431,7 @@
         var docked = isDocked();
         return COLUMNS
             .filter(function(c){ return visibleColumns.includes(c.key); })
-            .map(function(c){ return (docked && c.width === '1fr') ? DOCK_SUMMARY_WIDTH : c.width; })
+            .map(function(c){ return c.width === '1fr' ? (docked ? DOCK_SUMMARY_WIDTH : 'minmax(150px, 1fr)') : c.width; })
             .join(' ');
     }
     function applyStickyPins() {
@@ -1456,9 +1515,13 @@
         user: null,
         host: null,
         source: null,
-        startDate: (() => { const d = new Date(); d.setDate(d.getDate() - 30); return d.toISOString().split('T')[0]; })(),
-        endDate: new Date().toISOString().split('T')[0],
+        startDate: null,
+        endDate: null,
         search: '',
+        sort: 'timestamp',
+        direction: 'desc',
+        costMin: null,
+        costMax: null,
         offset: 0,
         total: 0,
         projects: [],
@@ -1468,6 +1531,159 @@
         expandedId: null,
         listMode: (localStorage.getItem('lav.listMode') === 'flat') ? 'flat' : 'grouped'
     };
+
+    // LAV-115. Keep sorting independent of column resizing and the expanded tree.
+    function showSort() {
+        document.querySelectorAll('#interactionHeader [data-col]').forEach(cell => {
+            const active = cell.dataset.col === state.sort;
+            if (active) cell.setAttribute('aria-sort', state.direction === 'asc' ? 'ascending' : 'descending');
+            else cell.removeAttribute('aria-sort');
+        });
+        document.getElementById('mobileSort').value = state.sort;
+        document.getElementById('mobileOrder').textContent = state.direction === 'asc' ? 'Ascending' : 'Descending';
+    }
+    function sortList(key) {
+        const numeric = ['timestamp','tokens','cost','messages'].includes(key);
+        state.direction = key === state.sort ? (state.direction === 'desc' ? 'asc' : 'desc') :
+            (numeric ? 'desc' : 'asc');
+        state.sort = key;
+        showSort();
+        resetAndLoad();
+    }
+    function initSort() {
+        const mobile = document.getElementById('mobileSort');
+        COLUMNS.forEach(({key, label}) => {
+            const cell = document.querySelector('#interactionHeader [data-col="' + key + '"]');
+            const button = document.createElement('button');
+            const text = document.createElement('span');
+            text.textContent = cell.textContent;
+            button.type = 'button';
+            button.className = 'col-sort';
+            button.title = button.ariaLabel = 'Sort by ' + label;
+            button.append(text);
+            button.onclick = () => sortList(key);
+            cell.setAttribute('role','columnheader');
+            cell.replaceChildren(button);
+            mobile.add(new Option(label, key));
+        });
+        mobile.onchange = () => sortList(mobile.value);
+        document.getElementById('mobileOrder').onclick = () => sortList(state.sort);
+        showSort();
+    }
+
+    // Range values are stored as cents. The square-root scale gives low prices
+    // more room when a few costly sessions stretch the upper end of the slider.
+    const costButton = document.getElementById('costButton');
+    const costPopup = document.getElementById('costPopover');
+    const costHint = document.getElementById('costHint');
+    const costTrack = document.getElementById('costTrack');
+    const costInputs = ['minCost','maxCost'].map(id => document.getElementById(id));
+    const handles = ['minHandle','maxHandle'].map(id => document.getElementById(id));
+    const dollars = cents => '$' + (cents / 100).toFixed(2);
+    let costCeiling = 100, boundsRequest = 0;
+    function cents(input) {
+        return input.value === '' ? null : Math.round(input.valueAsNumber * 100);
+    }
+    function showCost() {
+        const lo = state.costMin, hi = state.costMax;
+        costButton.classList.toggle('active', lo !== null || hi !== null);
+        const value = hi !== null ? dollars(lo || 0) + ' – ' + dollars(hi) :
+            (lo !== null ? dollars(lo) + '+' : 'Any');
+        costButton.textContent = 'Cost · ' + value;
+    }
+    function updateHandles() {
+        const lo = cents(costInputs[0]) || 0, hi = cents(costInputs[1]);
+        const invalid = hi !== null && lo > hi;
+        costInputs[1].setCustomValidity(invalid ? 'Maximum must be at least the minimum.' : '');
+        const max = Math.max(costCeiling, lo, hi || 0, 1);
+        costTrack.dataset.max = max;
+        [lo, hi ?? max].forEach((value,i) => {
+            handles[i].value = Math.round(1000 * Math.sqrt(Math.max(0,value) / max));
+            handles[i].setAttribute('aria-valuetext', i && hi === null ? 'No limit' : dollars(value));
+            costTrack.style.setProperty(i ? '--hi' : '--lo', (+handles[i].value/10)+'%');
+        });
+        handles[0].style.zIndex = +handles[1].value === 1000 ? '1' : '';
+    }
+    handles.forEach((handle,i) => {
+        function setBound(value) {
+            const max = +costTrack.dataset.max;
+            const other = cents(costInputs[1-i]) ?? (i ? 0 : max);
+            value = i ? Math.max(value,other) : Math.min(value,other);
+            value = Math.max(0, Math.min(value, max));
+            // Keep the domain fixed while dragging a previously typed larger bound.
+            costCeiling = max;
+            costInputs[i].value = (value/100).toFixed(2);
+            updateHandles();
+        }
+        handle.oninput = () => setBound(Math.round(+costTrack.dataset.max * (+handle.value / 1000) ** 2));
+        handle.onkeydown = event => {
+            // Rounding a single slider tick near zero can otherwise leave a
+            // keyboard user stuck at the same cent on a nonlinear scale.
+            const delta = {ArrowLeft:-1, ArrowDown:-1, ArrowRight:1, ArrowUp:1}[event.key];
+            if (!delta) return;
+            event.preventDefault();
+            const current = cents(costInputs[i]) ?? (i ? +costTrack.dataset.max : 0);
+            setBound(current + delta);
+        };
+        costInputs[i].oninput = updateHandles;
+    });
+    function closeCost() {
+        boundsRequest++;
+        costPopup.hidden = true;
+        costButton.setAttribute('aria-expanded','false');
+    }
+    function placeCost() {
+        if (costPopup.hidden) return;
+        const x = costButton.getBoundingClientRect().left;
+        costPopup.style.left = Math.max(12-x,Math.min(0,innerWidth-x-costPopup.offsetWidth-12))+'px';
+    }
+    costButton.onclick = async () => {
+        if (!costPopup.hidden) { closeCost(); return; }
+        const ticket = ++boundsRequest;
+        costButton.setAttribute('aria-expanded','true');
+        costPopup.hidden = false;
+        placeCost();
+        costHint.textContent = 'Loading range…';
+        handles.forEach(h => h.disabled = true);
+        [state.costMin, state.costMax].forEach((v,i) => costInputs[i].value = v === null ? '' : (v/100).toFixed(2));
+        costCeiling = 100;
+        updateHandles();
+        try {
+            const qs = new URLSearchParams(buildQueryParams());
+            ['cost_min','cost_max','sort','direction'].forEach(k => qs.delete(k));
+            qs.set('cost_bounds','1');
+            const data = await apiFetchRaw(API_BASE + '/api/interactions?' + qs);
+            if (ticket !== boundsRequest) return;
+            costCeiling = Math.max(1,Math.round(data.cost_max_usd * 100));
+            costHint.textContent = 'Highest cost: ' + dollars(Math.round(data.cost_max_usd * 100)) +
+                (state.listMode === 'grouped' ? ' · Includes subagents' : ' · Individual sessions');
+            handles.forEach(h => h.disabled = false);
+            updateHandles();
+        } catch {
+            if (ticket === boundsRequest) costHint.textContent = 'Range unavailable. Enter amounts manually.';
+        }
+    };
+    costPopup.onsubmit = event => {
+        event.preventDefault();
+        state.costMin = cents(costInputs[0]) || null;
+        state.costMax = cents(costInputs[1]);
+        closeCost();
+        showCost();
+        costButton.focus();
+        resetAndLoad();
+    };
+    document.getElementById('resetCost').onclick = () => {
+        costInputs.forEach(input => input.value = '');
+        updateHandles();
+        costPopup.requestSubmit();
+    };
+    window.addEventListener('resize',placeCost);
+    document.addEventListener('click',e => {
+        if (!costPopup.hidden && !e.target.closest('#costFilter')) closeCost();
+    });
+    document.addEventListener('keydown',e => {
+        if (!costPopup.hidden && e.key === 'Escape') { closeCost(); costButton.focus(); }
+    });
 
     // Project color map for badges
     const PROJECT_COLORS = [
@@ -1530,6 +1746,10 @@
         if (state.startDate) params.set('start', state.startDate);
         if (state.endDate) params.set('end', state.endDate);
         if (state.search) params.set('search', state.search);
+        params.set('sort', state.sort);
+        params.set('direction', state.direction);
+        if (state.costMin !== null) params.set('cost_min', (state.costMin/100).toFixed(2));
+        if (state.costMax !== null) params.set('cost_max', (state.costMax/100).toFixed(2));
         params.set('grouped', state.listMode === 'flat' ? 'false' : 'true');
         params.set('offset', state.offset);
         params.set('limit', LIMIT);
@@ -1541,7 +1761,7 @@
         const qs = buildQueryParams();
         const url = `${API_BASE}${endpoint}${qs ? sep + qs : ''}`;
         const res = await fetch(url);
-        if (!res.ok) throw new Error(`API error: ${res.status}`);
+        if (!res.ok) throw Object.assign(new Error('Interactions query failed'), {status:res.status});
         return res.json();
     }
 
@@ -1731,9 +1951,8 @@
     });
 
     document.getElementById('searchBtn').addEventListener('click', () => {
-        state.search = document.getElementById('searchInput').value;
-        state.startDate = document.getElementById('startDate').value || null;
-        state.endDate = document.getElementById('endDate').value || null;
+        state.search = document.getElementById('searchInput').value.trim();
+
         resetAndLoad();
     });
 
@@ -1745,15 +1964,14 @@
 
     document.getElementById('clearBtn').addEventListener('click', () => {
         state.search = '';
-        const now = new Date();
-        const start = new Date(now);
-        start.setDate(start.getDate() - 30);
-        state.startDate = start.toISOString().split('T')[0];
-        state.endDate = now.toISOString().split('T')[0];
+        state.costMin = state.costMax = null;
+        state.sort = 'timestamp';
+        state.direction = 'desc';
+        closeCost();
+        showCost();
+        showSort();
         document.getElementById('searchInput').value = '';
-        document.getElementById('startDate').value = state.startDate;
-        document.getElementById('endDate').value = state.endDate;
-        resetAndLoad();
+        datePicker.set('30');
     });
 
     function resetAndLoad() {
@@ -1801,13 +2019,17 @@
     });
 
     // ===== LOAD INTERACTIONS =====
+    let listRequest = 0;
     async function loadInteractions() {
+        const request = ++listRequest;
+        document.getElementById('pagination').style.display = 'none';
         const listEl = document.getElementById('interactionsList');
         listEl.textContent = '';
         listEl.insertAdjacentHTML('beforeend', '<div class="loading">Loading interactions</div>');
 
         try {
             const data = await apiFetch('/api/interactions');
+            if (request !== listRequest) return;
             const interactions = data.interactions || data;
             state.total = data.total || interactions.length;
 
@@ -1910,6 +2132,13 @@
             }
 
         } catch (err) {
+            if (request !== listRequest) return;
+            if (err.status === 400) {
+                listEl.innerHTML = '<div class="empty-state"><h3>Check your search or cost range</h3><p>Try workshop -codex or enclose a phrase in double quotes.</p></div>';
+                for (const id of ['totalInteractions','totalTokens']) document.getElementById(id).textContent = '–';
+                document.getElementById('subtitle').textContent = 'Invalid search or filters';
+                return;
+            }
             console.error('Failed to load interactions:', err);
             listEl.textContent = '';
             listEl.insertAdjacentHTML('beforeend',
@@ -3288,11 +3517,15 @@
         }
     }
 
+    const datePicker = createDatePicker(document.getElementById('dateFilter'), '30', range => {
+        Object.assign(state, range);
+        resetAndLoad();
+    });
+
     // ===== INITIAL LOAD =====
     async function init() {
-        // Set default date inputs to match state (last 7 days)
-        document.getElementById('startDate').value = state.startDate;
-        document.getElementById('endDate').value = state.endDate;
+        Object.assign(state, datePicker.value);
+        initSort();
         initColumnToggle();
         // LAV-67: divider drag to resize the docked transcript panel
         var dockDivider = document.getElementById('dockDivider');

@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+LAV-115: Filter Interactions by cost, sort all columns and exclude full-text matches.
+- Dashboard, Interactions and Tags share the Dashboard date menu. Rolling ranges include today exactly once. Calendar date selection avoids shifting the first of the month into the previous month when converting to UTC.
+- A two-handle USD slider and numeric fields filter by the displayed cents. Cost and token ordering respects nested subagent totals in Grouped mode. Sorting and filtering apply to the entire selection before pagination.
+- Exclude words and quoted phrases with a leading minus, including searches consisting entirely of exclusions. Grouped search follows nested descendants. Flat search keeps each session and project pair separate.
+- Verified using synthetic SQLite cases and Chrome on the local preview, including drag, exact amounts, paging, mobile sorting, invalid parameters and grouped search.
+
 LAV-114: Collapse the blue classification panel in Interactions.
 - The dock and popup show a single summary line by default, with an ellipsis for long text. Click the summary or press Enter or Space to display the abstract, classification, tags, process and search-index snapshot.
 - The browser remembers this setting independently of Compact and the active tab. SQL metadata keeps precedence over the Qdrant snapshot. Interactions without either source omit the panel.

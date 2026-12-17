@@ -1967,11 +1967,89 @@ _TOP_LEVEL_SQL = """(c.parent_session_id IS NULL
             ))"""
 
 
+# LAV-115. Only these expressions can enter ORDER BY.
+_INTERACTION_SORT = {
+    "timestamp": "c.timestamp",
+    "summary": "COALESCE(NULLIF(c.summary, ''), NULLIF(cm.summary, ''), c.display, '') COLLATE NOCASE",
+    "project": "c.project COLLATE NOCASE",
+    "user": "u.username COLLATE NOCASE",
+    "host": "h.hostname COLLATE NOCASE",
+    "source": "COALESCE(ss.source, 'unknown') COLLATE NOCASE",
+    "class": "cm.classification COLLATE NOCASE",
+    "sens": "cm.data_sensitivity COLLATE NOCASE",
+    "tokens": "COALESCE(c.total_tokens, 0)",
+    "messages": "COALESCE(c.message_count, 0)",
+    "session": "c.session_id COLLATE NOCASE",
+    "cost": None,  # Computed on the candidate set, including descendants.
+}
+
+
+def _split_interaction_search(search):
+    """Extract standalone -word and -"quoted phrase" tokens outside FTS quotes.
+
+    Keep the positive part as FTS5 syntax. Negatives are literal terms/phrases
+    joined by OR, applied to sessions rather than only to the matching message.
+    """
+    excluded = []
+
+    def extract(match):
+        atom = match.group(0)
+        if not atom.startswith('-') or len(atom) == 1:
+            return atom
+        term = atom[1:]
+        if term.startswith('"') and term.endswith('"'):
+            term = term[1:-1].replace('""', '"')
+        if not term.strip():
+            raise ValueError("Empty search exclusion")
+        excluded.append('"' + term.replace('"', '""') + '"')
+        return ''
+    positive = re.sub(r'(?:[^"\s]+|"(?:[^"]|"")*")+', extract, search or '').strip()
+    return positive, ' OR '.join(excluded)
+
+
+def _interaction_hits(grouped):
+    # The parent relationship crosses projects. Anchor on the composite
+    # message key and follow parent IDs exactly as _descendant_closure does.
+    matches = """SELECT DISTINCT m.session_id AS sid, m.project_id AS pid FROM messages m
+                 JOIN messages_fts ON messages_fts.rowid = m.id
+                 WHERE messages_fts MATCH ?"""
+    if not grouped:
+        return matches
+    return f"""WITH RECURSIVE hits(sid, pid) AS (
+        {matches}
+        UNION
+        SELECT parent.session_id, parent.project_id FROM hits
+        JOIN interactions child ON child.session_id = hits.sid AND child.project_id = hits.pid
+        JOIN interactions parent ON parent.session_id = child.parent_session_id
+        WHERE child.session_id != child.parent_session_id
+    ) SELECT sid, pid FROM hits"""
+
+
+def _interaction_cost_cents(cost):
+    # LAV costs have four decimal places. Match the UI's half-up cents display.
+    return (round(cost * 10000) + 50) // 100
+
+
+def _cost_bound(value):
+    if value is None:
+        return None
+    from decimal import Decimal, InvalidOperation
+    try:
+        usd = Decimal(str(value))
+    except InvalidOperation as exc:
+        raise ValueError("Invalid USD amount") from exc
+    if not usd.is_finite() or usd < 0 or usd.adjusted() > 15 or usd != usd.quantize(Decimal("0.01")):
+        raise ValueError("Use a nonnegative USD amount in cents")
+    return int(usd * 100)
+
+
 def get_interactions_list(conn, project_id=None, user_id=None, host_id=None,
                            search=None, start_date=None, end_date=None,
                            limit=50, offset=0, client_source=None,
                            classification=None, sensitivity=None, grouped=True,
-                           since=None, until=None, origins=None):
+                           since=None, until=None, origins=None,
+                           cost_min=None, cost_max=None, sort="timestamp", direction="desc",
+                           cost_bounds=False):
     """Get list of interactions with 4D filters + optional metadata filters.
 
     LAV-104: `since`/`until` (bounds from parse_period_bound) select the sessions
@@ -1984,9 +2062,15 @@ def get_interactions_list(conn, project_id=None, user_id=None, host_id=None,
     transitive descendants (via parent_session_id), plus derived_count. Orphan rows
     whose parent does not resolve to a master are promoted to top-level.
 
-    When grouped=False, behavior is exactly as before: every session is a row, with
-    per-session cost, no parent filter, and derived_count is 0.
+    Flat mode shows individual sessions. Inclusive USD bounds use the cents
+    displayed in the table. cost_bounds requests only the pre-filter maximum.
     """
+    if sort not in _INTERACTION_SORT or direction not in ("asc", "desc"):
+        raise ValueError("Invalid interaction sort")
+    low, high = _cost_bound(cost_min), _cost_bound(cost_max)
+    if low is not None and high is not None and low > high:
+        raise ValueError("Minimum cost exceeds maximum")
+    search, excluded = _split_interaction_search(search)
     where, params = build_filters(
         project_id=project_id, user_id=user_id, host_id=host_id,
         start=start_date, end=end_date, client=client_source, table_alias='c'
@@ -2000,7 +2084,6 @@ def get_interactions_list(conn, project_id=None, user_id=None, host_id=None,
         # are hidden from the list, so a match that lives only in a child (e.g. a
         # term appearing only in a subagent transcript, or a pasted child session
         # id) would return nothing. Also match masters that have a matching child.
-        import re
         if re.match(r'^[0-9a-f]{8}-[0-9a-f]{4}-', search, re.IGNORECASE):
             # Rebuild filters without date constraints
             where, params = build_filters(
@@ -2017,25 +2100,18 @@ def get_interactions_list(conn, project_id=None, user_id=None, host_id=None,
                 extra = "c.session_id = ?"
                 search_params = [search]
         else:
-            fts_subquery = """SELECT DISTINCT m.session_id FROM messages m
-                JOIN messages_fts ON messages_fts.rowid = m.id
-                WHERE messages_fts MATCH ?"""
-            if grouped:
-                extra = f"""(c.session_id IN ({fts_subquery})
-                    OR c.session_id IN (
-                        SELECT ch.parent_session_id FROM interactions ch
-                        WHERE ch.parent_session_id IS NOT NULL
-                          AND ch.session_id IN ({fts_subquery})
-                    ))"""
-                search_params = [search, search]
-            else:
-                extra = f"c.session_id IN ({fts_subquery})"
-                search_params = [search]
-        if where:
-            where += " AND " + extra
-        else:
-            where = " WHERE " + extra
+            extra = f"(c.session_id, c.project_id) IN ({_interaction_hits(grouped)})"
+            search_params = [search]
+        where = _and_clause(where, extra)
         params.extend(search_params)
+
+    if excluded:
+        # A scalar NOT IN avoids SQLite's scan for NULLs in a composite NOT IN.
+        where = _and_clause(where, f"""c.rowid NOT IN (
+            SELECT hit.rowid FROM ({_interaction_hits(grouped)}) matched
+            JOIN interactions hit ON hit.session_id = matched.sid AND hit.project_id = matched.pid
+        )""")
+        params.append(excluded)
 
     if classification:
         extra = "cm.classification = ?"
@@ -2079,7 +2155,24 @@ def get_interactions_list(conn, project_id=None, user_id=None, host_id=None,
         else:
             where = " WHERE " + extra
 
-    interactions = run_query(conn, f"""
+    joins = f"""
+        FROM interactions c
+        {join}
+        LEFT JOIN projects p ON p.id = c.project_id
+        LEFT JOIN users u ON u.id = c.user_id
+        LEFT JOIN hosts h ON h.id = c.host_id
+        LEFT JOIN interaction_metadata cm ON cm.session_id = c.session_id AND cm.project_id = c.project_id
+    """
+    # Stable ties across pages. When cost or grouped tokens are needed, sort
+    # those after aggregation using the SQL order as the tie-breaker.
+    computed_sort = sort == "cost" or (grouped and sort == "tokens")
+    order = "c.session_id, c.project_id"
+    if sort != "timestamp":
+        order = "c.timestamp DESC, " + order
+    if not computed_sort:
+        order = f"{_INTERACTION_SORT[sort]} {direction}, {order}"
+    aggregate = low is not None or high is not None or cost_bounds or computed_sort
+    fields = f"""
         SELECT
             c.session_id,
             c.project_id,
@@ -2105,39 +2198,62 @@ def get_interactions_list(conn, project_id=None, user_id=None, host_id=None,
             cm.classification as meta_classification,
             cm.data_sensitivity as meta_sensitivity,
             cm.summary as meta_summary,
-            {"0" if grouped else _per_session_cost_subquery()} as cost_usd
-        FROM interactions c
-        {join}
-        LEFT JOIN projects p ON p.id = c.project_id
-        LEFT JOIN users u ON u.id = c.user_id
-        LEFT JOIN hosts h ON h.id = c.host_id
-        LEFT JOIN interaction_metadata cm ON cm.session_id = c.session_id AND cm.project_id = c.project_id
-        {where}
-        ORDER BY c.timestamp DESC
-        LIMIT ? OFFSET ?
-    """, params + [limit, offset])
+            {"0" if grouped or aggregate else _per_session_cost_subquery()} as cost_usd
+    """
 
-    count_result = run_query(conn, f"""
-        SELECT COUNT(*) as total
-        FROM interactions c
-        {join}
-        LEFT JOIN interaction_metadata cm ON cm.session_id = c.session_id AND cm.project_id = c.project_id
-        {where}
-    """, params if params else None)
-    total = count_result[0]['total'] if count_result else 0
-
-    if grouped:
-        _rollup_descendants(conn, interactions)
+    if aggregate:
+        # Keep large summaries and display payloads out of the full-set pass.
+        candidates = run_query(conn, f"""
+            SELECT c.rowid AS rid, c.session_id, c.project_id, c.total_tokens
+            {joins} {where} ORDER BY {order}
+        """, params)
+        if grouped:
+            _rollup_descendants(conn, candidates)
+        else:
+            costs = _sessions_cost(conn, ((r['session_id'], r['project_id']) for r in candidates),
+                                   rounded=True)
+            for row in candidates:
+                row['cost_usd'] = costs.get((row['session_id'], row['project_id']), 0)
+                row['derived_count'] = 0
+        for row in candidates:
+            row['cents'] = _interaction_cost_cents(row['cost_usd'])
+        if cost_bounds:
+            return {"cost_max_usd": max((r['cents'] for r in candidates), default=0) / 100}
+        candidates = [r for r in candidates if (low is None or r['cents'] >= low)
+                      and (high is None or r['cents'] <= high)]
+        if computed_sort:
+            key = "cost_usd" if sort == "cost" else "total_tokens"
+            candidates.sort(key=lambda r: r[key] or 0, reverse=direction == 'desc')
+        total = len(candidates)
+        page = candidates[offset:] if limit < 0 else candidates[offset:offset + limit]
+        details = {}
+        for ids in _in_chunks([r['rid'] for r in page]):
+            for row in run_query(conn, f"""{fields} {joins}
+                    WHERE c.rowid IN ({','.join('?' for _ in ids)})""", ids):
+                details[row['session_id'], row['project_id']] = row
+        interactions = []
+        for record in page:
+            row = details[record['session_id'], record['project_id']]
+            for field in ('total_tokens', 'cost_usd', 'derived_count'):
+                row[field] = record[field]
+            interactions.append(row)
     else:
-        for row in interactions:
-            row['derived_count'] = 0
+        interactions = run_query(conn, f"""
+            {fields} {joins} {where} ORDER BY {order} LIMIT ? OFFSET ?
+        """, params + [limit, offset])
+        total = conn.execute(f"""
+            SELECT COUNT(*) FROM interactions c
+            {join}
+            LEFT JOIN interaction_metadata cm ON cm.session_id = c.session_id AND cm.project_id = c.project_id
+            {where}
+        """, params).fetchone()[0]
+        if grouped:
+            _rollup_descendants(conn, interactions)
+        else:
+            for row in interactions:
+                row['derived_count'] = 0
 
-    return {
-        "interactions": interactions,
-        "total": total,
-        "limit": limit,
-        "offset": offset,
-    }
+    return {"interactions": interactions, "total": total, "limit": limit, "offset": offset}
 
 
 def _descendant_closure(conn, roots):

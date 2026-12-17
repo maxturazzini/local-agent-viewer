@@ -913,7 +913,10 @@ class APIHandler(SimpleHTTPRequestHandler):
             if not conn:
                 self.send_error(404, "No database")
                 return
+            search = None
             try:
+                # The candidate set, rolled-up costs and page need one snapshot.
+                conn.execute("BEGIN")
                 ids = resolve_ids(conn, params)
                 search = params.get("search", [None])[0]
                 start_date = params.get("start", [None])[0]
@@ -924,6 +927,8 @@ class APIHandler(SimpleHTTPRequestHandler):
                 limit = int(params.get("limit", [50])[0])
                 offset = int(params.get("offset", [0])[0])
                 grouped = params.get("grouped", ["true"])[0].lower() not in ("false", "0")
+                if offset < 0:
+                    raise ValueError("Invalid offset")
 
                 data = get_interactions_list(
                     conn,
@@ -939,8 +944,21 @@ class APIHandler(SimpleHTTPRequestHandler):
                     classification=classification,
                     sensitivity=sensitivity,
                     grouped=grouped,
+                    sort=params.get("sort", ["timestamp"])[0],
+                    direction=params.get("direction", ["desc"])[0],
+                    cost_min=params.get("cost_min", [None])[0],
+                    cost_max=params.get("cost_max", [None])[0],
+                    cost_bounds=params.get("cost_bounds", ["0"])[0] == "1",
                 )
                 self.send_json(data)
+            except (ValueError, OverflowError):
+                self.send_error(400, "Invalid cost range, search, sort or page")
+            except sqlite3.OperationalError as exc:
+                if search and any(s in str(exc).lower() for s in
+                                  ("fts5", "unterminated string", "no such column", "malformed match")):
+                    self.send_error(400, "Invalid full-text query")
+                else:
+                    raise
             finally:
                 conn.close()
             return

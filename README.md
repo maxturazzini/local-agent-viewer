@@ -340,6 +340,17 @@ Every query supports four independent dimensions:
 | **Host** | Which machine |
 | **Source** | Which agent (claude_code, codex_cli, cowork_desktop, cowork_remote, chatgpt, claude_ai) |
 
+### Date ranges
+
+Dashboard, Interactions and Tags share one date menu. Choose **Today**, **Last 7 days**, **Last 30 days**, **Last 90 days**, **This month**, **All time** or **Custom range**. Presets include today and use local calendar dates. For custom dates choose **Apply**. The initial ranges are seven days on Dashboard, thirty days on Interactions and all time on Tags. Day View has its own single-day control.
+
+### Filtering and sorting Interactions
+
+- **Cost** opens a two-handle USD slider. Drag either handle or type exact amounts and choose **Apply**. Both limits include the displayed cents. Leave the maximum empty for no upper limit. **Any cost** removes only this filter.
+- Select any column heading to sort the full result set. Select it again to reverse the order. On narrow screens use **Sort by**. **Clear** restores newest first and clears the cost and search filters.
+- In **Search**, `workshop -codex` finds conversations with “workshop” and excludes those containing the word “codex” in any indexed message. Use `-codex` alone, combine exclusions like `-codex -chatgpt`, or exclude a phrase with `-"weekly report"`. To filter by the application that produced the session, use **Source**.
+- **Grouped** includes nested subagents in the displayed cost and token totals. A matching message anywhere in the group can include or exclude the whole row. **Flat** filters each session separately. Limits, ordering and total counts apply before pagination.
+
 ### Interaction details
 
 Select the bold summary in the blue panel above **Transcript** and **Cost** to expand the classification, tags and search-index snapshot. Press Enter or Space when the summary has focus. The panel starts collapsed to one line. The browser remembers its state across interactions, reloads and switches between the dock and the popup. **Compact** controls the transcript separately.
@@ -639,6 +650,8 @@ Dashboard GET filters use query parameters.
 ```
 ?project=myProject&user=john&host=laptop&client=claude_code&start=2026-01-01&end=2026-03-01
 ```
+
+The Interactions list accepts `cost_min` and `cost_max` in USD, `direction=asc|desc` and a `sort` key of `timestamp`, `summary`, `project`, `user`, `host`, `source`, `class`, `sens`, `tokens`, `cost`, `messages` or `session`. Use `cost_bounds=1` for the maximum matching cost before cost filtering. The `search` parameter supports the exclusions described above.
 
 The Tags explorer takes JSON to keep label names and search terms out of request URLs. All fields are optional. Use numeric `project_id`, `user_id`, `host_id`, and string `client`, `origin`, `start`, `end`, `period` (started or active), `scope` (all or roots), `search` (FTS5 messages) and `label_search` (case-insensitive substring). For example:
 
