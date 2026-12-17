@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+LAV-114: Collapse the blue classification panel in Interactions.
+- The dock and popup show a single summary line by default, with an ellipsis for long text. Click the summary or press Enter or Space to display the abstract, classification, tags, process and search-index snapshot.
+- The browser remembers this setting independently of Compact and the active tab. SQL metadata keeps precedence over the Qdrant snapshot. Interactions without either source omit the panel.
+- Tested on a temporary local server in Chrome at 390, 980 and 1440 px, including keyboard controls, tab and surface changes, reload, SQL-only, KB-only and missing metadata.
+
 LAV-113: Tags filters, complete label counts and matching sessions.
 - The Privacy switch masks Clients and People names in Tags and their session dialog headings. It defaults to on, remembers the setting locally and keeps counts and navigation available.
 - The previous Tags page always queried all history, treated a top-100 API response as the number of unique topics and showed only the first 30 processes. The new read-only `POST /api/classifications/explore` computes coverage, distributions and label frequencies from one filtered snapshot. The existing GET endpoints remain available.

@@ -340,6 +340,10 @@ Every query supports four independent dimensions:
 | **Host** | Which machine |
 | **Source** | Which agent (claude_code, codex_cli, cowork_desktop, cowork_remote, chatgpt, claude_ai) |
 
+### Interaction details
+
+Select the bold summary in the blue panel above **Transcript** and **Cost** to expand the classification, tags and search-index snapshot. Press Enter or Space when the summary has focus. The panel starts collapsed to one line. The browser remembers its state across interactions, reloads and switches between the dock and the popup. **Compact** controls the transcript separately.
+
 ### Tags & Classification
 
 Open `/tags.html` to explore existing SQL classifications. Start with **All time** or choose a preset or custom date range. Project, user, host, source, origin, session scope and message search filter the whole page. Use **Apply** after entering a full-text query. **Clear** restores the all-time view.
