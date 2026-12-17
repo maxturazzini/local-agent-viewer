@@ -976,23 +976,13 @@
         /* Grouped/Flat segmented toggle */
         .list-mode-toggle {
             display: inline-flex;
-            border: 2px solid var(--light-gray);
-            border-radius: 8px;
-            overflow: hidden;
+            border-radius: 6px;
+            background: var(--light-gray);
         }
         .list-mode-btn {
-            padding: 8px 14px;
-            border: none;
-            background: var(--white);
-            color: var(--dim-gray);
-            cursor: pointer;
-            font-family: inherit;
-            font-size: 0.9rem;
-            transition: all 0.2s;
+            flex: 1 0 auto;
         }
-        .list-mode-btn + .list-mode-btn { border-left: 2px solid var(--light-gray); }
-        .list-mode-btn:hover { color: var(--dodger-blue); }
-        .list-mode-btn.active { background: var(--dodger-blue); color: var(--white); }
+        .list-mode-btn:focus-visible { outline: 2px solid var(--dodger-blue); outline-offset: 2px; }
 
         /* Derived-sessions pill on a master row */
         .derived-pill {
@@ -1235,9 +1225,9 @@
         </div>
         <button class="btn" id="searchBtn">Search</button>
         <button class="btn btn-secondary" id="clearBtn">Clear</button>
-        <div class="list-mode-toggle" id="listModeToggle" title="Grouped: only master sessions with rolled-up cost/tokens. Flat: every session as today.">
-            <button type="button" class="list-mode-btn" data-mode="grouped">Grouped</button>
-            <button type="button" class="list-mode-btn" data-mode="flat">Flat</button>
+        <div class="list-mode-toggle" id="listModeToggle" role="group" aria-label="Session grouping" title="Grouped includes subagent costs and tokens. Flat lists each session separately.">
+            <button type="button" class="btn list-mode-btn" data-mode="grouped">Grouped</button>
+            <button type="button" class="btn list-mode-btn btn-secondary" data-mode="flat">Flat</button>
         </div>
         <div class="col-toggle-wrapper">
             <button class="btn btn-secondary" id="colToggleBtn">Columns</button>
@@ -1983,7 +1973,9 @@
     // ===== GROUPED / FLAT LIST MODE TOGGLE =====
     function syncListModeUI() {
         document.querySelectorAll('#listModeToggle .list-mode-btn').forEach(function(btn) {
-            btn.classList.toggle('active', btn.dataset.mode === state.listMode);
+            const selected = btn.dataset.mode === state.listMode;
+            btn.classList.toggle('btn-secondary', !selected);
+            btn.setAttribute('aria-pressed', String(selected));
         });
     }
 

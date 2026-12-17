@@ -3,6 +3,7 @@
 ## Unreleased
 
 LAV-115: Filter Interactions by cost, sort all columns and exclude full-text matches.
+- Grouped and Flat now use the same height and colors as the other filter buttons. The selected mode is exposed to assistive technology.
 - Dashboard, Interactions and Tags share the Dashboard date menu. Rolling ranges include today exactly once. Calendar date selection avoids shifting the first of the month into the previous month when converting to UTC.
 - A two-handle USD slider and numeric fields filter by the displayed cents. Cost and token ordering respects nested subagent totals in Grouped mode. Sorting and filtering apply to the entire selection before pagination.
 - Exclude words and quoted phrases with a leading minus, including searches consisting entirely of exclusions. Grouped search follows nested descendants. Flat search keeps each session and project pair separate.
