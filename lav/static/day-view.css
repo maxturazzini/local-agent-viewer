@@ -50,7 +50,21 @@
     border-top: 3px solid #6b9adb;
     border-radius: 9px;
 }
-.dv-card dt { color: var(--dv-muted); font-weight: 600; font-size: .8rem; }
+.dv-card dt { display: flex; align-items: center; gap: 5px; color: var(--dv-muted); font-weight: 600; font-size: .8rem; }
+.dv-info {
+    display: grid;
+    place-items: center;
+    width: 17px;
+    height: 17px;
+    background: var(--light-gray);
+    color: var(--dim-gray);
+    border: 1px solid currentColor;
+    border-radius: 50%;
+    font: 700 12px/1 Georgia, serif;
+    cursor: help;
+}
+.dv-info::before { content: ''; position: absolute; inset: -5px; }
+.dv-info:is(:hover, :focus-visible) { color: var(--white); background: var(--dodger-blue); }
 .dv-card dd { margin: 4px 0 0; font-size: 1.42rem; font-weight: 700; font-variant-numeric: tabular-nums; }
 .dv-panel { margin-bottom: 14px; border: 1px solid var(--dv-border); border-radius: 11px; background: #fff; }
 .dv-note { color: var(--dv-muted); font-size: .8rem; margin: 0; }
@@ -94,7 +108,8 @@
     font-size: .82rem;
     line-height: 1.5;
     text-align: left;
-    white-space: normal;
+    white-space: pre-line;
+    font-weight: 400;
 }
 .dv-explanation.dv-below { top: 100%; bottom: auto; }
 .dv-swatch { display: inline-block; flex: none; width: 12px; height: 10px; border-radius: 2px; }

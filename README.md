@@ -333,7 +333,7 @@ Each layer is independent — the core works with just layer 1. Classification a
 
 ### Reading Day View
 
-Hover, focus or tap a timeline legend label for its definition. Press Escape or tap elsewhere to close the explanation.
+Hover, focus or tap the **ⓘ** beside a metric or a timeline legend label for its definition. Press Escape or tap elsewhere to close the explanation.
 
 **Activity** keeps a faint, continuous project bar behind the execution intervals. The yellow band runs from a terminal response to your next request in that conversation. A child can keep working during this time. Expand a row or choose **Show subagents** to see individual workers. **End-to-end (classic)** shows continuous spans and the original statistics.
 

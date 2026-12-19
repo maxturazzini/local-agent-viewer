@@ -216,18 +216,31 @@ class DayView {
             ...row, start: row.span_start ?? row.start, end: row.span_end ?? row.end,
         })) : visible;
         const legacy = [
-            ['Sessions', visible.length],
-            ['Projects', new Set(visible.map(row => row.project_name)).size],
-            ['Messages', visible.reduce((count, row) => count + row.msg_count, 0).toLocaleString()],
-            ['Active wall-clock', this.duration(worktime.active_wallclock_sec)],
-            ['Assistant wall-clock', this.duration(worktime.assistant_wallclock_sec)],
+            ['Sessions', visible.length,
+                'Each visible row is one conversation. Expanding subagents adds their conversations to this count.'],
+            ['Projects', new Set(visible.map(row => row.project_name)).size,
+                'The number of distinct projects in the visible rows. Three conversations in one project count as one project.'],
+            ['Messages', visible.reduce((count, row) => count + row.msg_count, 0).toLocaleString(),
+                'All message records in the visible sessions, including tool results and automatic instructions. One request can generate many records.'],
+            ['Active wall-clock', this.duration(worktime.active_wallclock_sec),
+                'An estimate of time with conversation activity. LAV joins messages up to five minutes apart in each session and counts overlapping time once.'],
+            ['Assistant wall-clock', this.duration(worktime.assistant_wallclock_sec),
+                'A legacy estimate from each user-role message to the next assistant message. Each interval is capped at ten minutes. Overlaps count once.'],
         ];
         this.cards(ui.Cards, this.classic ? legacy : [
-            ['Human inputs', metrics.human_inputs],
-            ['Autonomy per input', this.duration(metrics.autonomy_sec)],
-            ['Agent wall-clock', this.duration(metrics.agent_wallclock_sec)],
-            ['Parallelism', metrics.parallelism == null ? '—' : `${metrics.parallelism.toFixed(2)}×`],
-            ['Session switches', metrics.session_switches],
+            ['Human inputs', metrics.human_inputs,
+                'How many times you sent a request, answered a question, made an approval decision or interrupted an agent within these filters. Automatic tool results are excluded.'],
+            ['Autonomy per input', this.duration(metrics.autonomy_sec),
+                'Average agent work per human input. For example, 12 minutes of work across 3 inputs gives 4 minutes per input. Explicit waits are excluded.\n\n' +
+                (metrics.autonomy_inputs
+                    ? `This calculation uses ${metrics.autonomy_inputs} inputs from measurable turns started on this day. Interruptions and inputs for unresolved turns can appear in Human inputs without counting here.`
+                    : 'No human-initiated turn starting on this day has a measurable duration yet.')],
+            ['Agent wall-clock', this.duration(metrics.agent_wallclock_sec),
+                'How long at least one agent was working. If two agents work together from 9:00 to 9:10, the clock records 10 minutes.'],
+            ['Parallelism', metrics.parallelism == null ? '—' : `${metrics.parallelism.toFixed(2)}×`,
+                'Average number of agent groups working at once during active time. Two groups working together for 10 minutes contribute 20 minutes of work in 10 minutes, or 2×. A parent and its subagents form one group.'],
+            ['Session switches', metrics.session_switches,
+                'How often two consecutive inputs from the same person went to different conversations. Moving from A to B and back to A counts as two switches. Filters count switches into visible sessions.'],
         ]);
         if (!this.classic) this.cards(ui.LegacyCards, legacy);
         ui.Legacy.hidden = this.classic;
@@ -248,9 +261,14 @@ class DayView {
     }
 
     cards(host, values) {
-        host.replaceChildren(...values.map(([label, value]) => {
+        host.replaceChildren(...values.map(([label, value, explanation], index) => {
             const card = this.html('dl', '', 'dv-card');
-            card.append(this.html('dt', label), this.html('dd', String(value ?? '—')));
+            const heading = this.html('dt', label);
+            const info = this.html('button', 'i', 'dv-info');
+            info.type = 'button';
+            info.setAttribute('aria-label', 'About ' + label);
+            heading.append(this.explain(info, host.id + '-info-' + index, explanation));
+            card.append(heading, this.html('dd', String(value ?? '—')));
             return card;
         }));
     }
