@@ -1,22 +1,36 @@
 class DayView {
     static palette = ['#3574bf', '#118164', '#a46b11', '#aa5187', '#4d62a5', '#a35b36'];
     static states = {
-        execution: ['Execution', '#256fba'],
-        return: ['Response to return', '#e7ac24'],
-        blocked: ['Explicitly blocked', '#c83b48'],
-        unknown: ['Unknown', '#718098'],
-        child: ['Subagent execution', '#8054b4'],
-        parallel2: ['2 active groups', '#158982'],
-        parallel3: ['3 active groups', '#187294'],
-        parallel4: ['4+ active groups', '#1d4278'],
-        noInput: ['Execution without other inputs', '#7897ba'],
-        withInput: ['Execution with other inputs', '#256fba'],
+        execution: ['Execution', '#256fba',
+            'Time the agent or its subagents spent working on a request, including tool calls. Overlapping work within the group counts once.'],
+        return: ['Response to return', '#e7ac24',
+            'From the agent’s reply to your next message in the same session. This can include breaks or work elsewhere. If you never return, no yellow bar appears.'],
+        blocked: ['Explicitly blocked', '#c83b48',
+            'The agent paused for an answer or permission. The log shows when it asked and when the wait ended. A subagent may still be working.'],
+        unknown: ['Unknown', '#718098',
+            'The log has too little information to measure this turn. A hollow dot marks the request and its duration stays out of averages.'],
+        child: ['Subagent execution', '#8054b4',
+            'Work delegated by a parent agent. A subagent can keep running after the parent replies.'],
+        parallel2: ['2 active groups', '#158982',
+            'Two independent sessions were working at the same time. Each parent and its subagents count as one group.'],
+        parallel3: ['3 active groups', '#187294',
+            'Three independent sessions were working at the same time. Each parent and its subagents count as one group.'],
+        parallel4: ['4+ active groups', '#1d4278',
+            'Four or more independent sessions were working at once. Check the concurrency chart for the exact count.'],
+        noInput: ['Execution without other inputs', '#7897ba',
+            'LAV saw no input from you in another session during this interval. You may have been reading or working outside LAV.'],
+        withInput: ['Execution with other inputs', '#256fba',
+            'You sent at least one request, answer or interruption in another session while this agent worked. The bar covers the whole execution interval.'],
     };
     static series = {
-        groups: ['Active groups', '#256fba'],
-        subagents: ['Active subagents', '#8054b4'],
-        open: ['Open session spans', '#087f78'],
-        blocked: ['Blocked groups', '#c83b48'],
+        groups: ['Active groups', '#256fba',
+            'How many independent sessions are working at each moment. A parent and its running subagents count as one group.'],
+        subagents: ['Active subagents', '#8054b4',
+            'How many individual subagents are working at each moment. A single group can have several.'],
+        open: ['Open session spans', '#087f78',
+            'How many top-level sessions span this moment, from first to last activity. This includes pauses between requests.'],
+        blocked: ['Blocked groups', '#c83b48',
+            'How many parent agents are waiting for an explicit answer or permission. Their subagents may still be active.'],
     };
     static interventionLabels = { request: 'Request', approval: 'Approval', interrupt: 'Interrupt' };
 
@@ -50,7 +64,13 @@ class DayView {
         ui.ZoomReset.onclick = () => this.setRange(null);
         ui.ClearDetails.onclick = () => this.clearSelection(true);
 
-        for (const [key, [label, color]] of Object.entries(DayView.series)) {
+        document.addEventListener('keydown', event => {
+            if (event.key === 'Escape') this.hideTip();
+        });
+        document.addEventListener('pointerdown', event => {
+            if (!this.tip?.parentElement.contains(event.target)) this.hideTip();
+        });
+        for (const [key, [label, color, explanation]] of Object.entries(DayView.series)) {
             const item = this.html('label');
             const input = this.html('input');
             input.type = 'checkbox';
@@ -63,7 +83,7 @@ class DayView {
             const swatch = this.html('i', '', 'dv-swatch');
             swatch.style.background = color;
             item.append(input, swatch, document.createTextNode(label));
-            ui.Series.append(item);
+            ui.Series.append(this.explain(item, 'dv-series-' + key, explanation));
         }
 
         let resizeTimer;
@@ -277,27 +297,70 @@ class DayView {
         );
     }
 
+    hideTip() {
+        if (this.tip) this.tip.hidden = true;
+        this.tip = null;
+    }
+
+    explain(control, id, explanation) {
+        const wrapper = this.html('span', '', 'dv-help-item');
+        const tip = this.html('span', explanation, 'dv-explanation');
+        tip.id = id;
+        tip.hidden = true;
+        tip.setAttribute('role', 'tooltip');
+        const target = control.querySelector('input') || control;
+        target.setAttribute('aria-describedby', id);
+        wrapper.append(control, tip);
+        const show = () => {
+            this.hideTip();
+            this.tip = tip;
+            tip.hidden = false;
+            const rect = wrapper.getBoundingClientRect();
+            const edge = document.documentElement.clientWidth - tip.offsetWidth - 10;
+            const left = Math.max(10, Math.min(edge, rect.left + (rect.width - tip.offsetWidth) / 2));
+            tip.style.left = (left - rect.left) + 'px';
+            tip.classList.toggle('dv-below', rect.top < tip.offsetHeight + 10);
+        };
+        wrapper.onpointerenter = event => { if (event.pointerType === 'mouse') show(); };
+        wrapper.onpointerleave = event => {
+            if (event.pointerType === 'mouse' && this.tip === tip) this.hideTip();
+        };
+        target.onfocus = show;
+        target.onclick = show;
+        target.onblur = () => { if (this.tip === tip) this.hideTip(); };
+        return wrapper;
+    }
+
     renderLegend() {
+        this.hideTip();
         const host = this.elements.Legend;
-        const entries = this.classic ? [['Session span', '#5082bd'], ['Subagent', '#8054b4']] : [
+        const entries = this.classic ? [
+            ['Session span', '#5082bd', 'From the first to the last message of the day in this session, including breaks. The color identifies the project.'],
+            ['Subagent', '#8054b4', 'A session started by another agent. Its bar covers the time between its first and last messages, including pauses.'],
+        ] : [
             ...Object.entries(DayView.states)
                 .filter(([key]) => !key.startsWith('parallel') || this.elements.Mode.value === 'parallelism')
                 .filter(([key]) => !['noInput', 'withInput'].includes(key) || this.elements.Mode.value === 'waiting')
                 .filter(([key]) => key !== 'execution' || this.elements.Mode.value !== 'waiting')
                 .map(([, value]) => value),
-            ['Estimated', 'repeating-linear-gradient(135deg,#596f91 0 2px,#e6edf7 2px 4px)'],
-            ['Recorded', '#596f91'],
-            ['◆ In filter'], ['◇ Outside filter'], ['■ Completion'], ['× Interruption'],
+            ['Estimated', 'repeating-linear-gradient(135deg,#596f91 0 2px,#e6edf7 2px 4px)',
+                'Diagonal stripes mean LAV inferred timing from messages or related subagent activity. The exact start or end may differ.'],
+            ['Recorded', '#596f91', 'A solid bar means the log supplied the start and end of the turn. The bar color shows the activity.'],
+            ['◆ In filter', null, 'A human input in a session matching your filters. A numbered badge groups nearby inputs. Select it to see each one.'],
+            ['◇ Outside filter', null, 'The same person interacted with a session outside the selected project, host or source. Its details stay hidden until you widen the filters.'],
+            ['■ Completion', null, 'The turn ended here, including any associated subagents. The marker gives the end time, regardless of the quality of the result.'],
+            ['× Interruption', null, 'The log reports that the turn stopped before normal completion. Open the interaction to check what happened.'],
         ];
-        host.replaceChildren(...entries.map(([label, color]) => {
-            const item = this.html('span');
+        host.replaceChildren(...entries.map(([label, color, explanation], index) => {
+            const item = this.html('button', '', 'dv-legend-label');
+            item.type = 'button';
             if (color) {
                 const swatch = this.html('i', '', 'dv-swatch');
                 swatch.style.background = color;
                 item.append(swatch);
             }
             item.append(document.createTextNode(label));
-            return item;
+            return this.explain(item, 'dv-legend-' + index, explanation);
         }));
     }
 

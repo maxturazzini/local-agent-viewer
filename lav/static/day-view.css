@@ -68,7 +68,35 @@
 .dv-overlap:not(.dv-selected) { stroke: #1b53bd; stroke-width: 1.5; }
 .dv-selected { stroke: #172541; stroke-width: 2; }
 .dv-legend { padding: 3px 18px 13px; font-size: .76rem; color: var(--dv-muted); gap: 7px 14px; }
-.dv-legend span, .dv-series label { display: inline-flex; align-items: center; gap: 5px; }
+.dv-help-item { display: inline-flex; align-items: center; position: relative; }
+.dv-legend-label, .dv-series label { display: inline-flex; align-items: center; gap: 5px; }
+.dv-legend-label {
+    font: inherit;
+    color: inherit;
+    border: 0;
+    background: transparent;
+    padding: 4px 0;
+    cursor: help;
+    text-decoration: underline dotted #96a4b9;
+    text-underline-offset: 3px;
+}
+.dv-legend-label:is(:hover, :focus-visible) { color: var(--dv-accent); }
+.dv-explanation {
+    position: absolute;
+    z-index: 20;
+    bottom: 100%;
+    width: min(290px, calc(100vw - 24px));
+    padding: 10px 12px;
+    border-radius: 8px;
+    background: var(--dv-ink);
+    box-shadow: 0 4px 14px #14244129;
+    color: white;
+    font-size: .82rem;
+    line-height: 1.5;
+    text-align: left;
+    white-space: normal;
+}
+.dv-explanation.dv-below { top: 100%; bottom: auto; }
 .dv-swatch { display: inline-block; flex: none; width: 12px; height: 10px; border-radius: 2px; }
 .dv-selection {
     display: flex;

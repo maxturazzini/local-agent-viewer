@@ -3,6 +3,7 @@
 ## Unreleased
 
 LAV-116: Day View 2.0 tracks human interventions and overlapping agent work.
+- Hover, focus or tap the timeline legend to see what each color, pattern and marker means. The concurrency series also explain what they count.
 - Explore Activity, Waiting, Parallelism and the classic end-to-end timeline. Zoom the linked charts, expand subagents, inspect off-filter markers and jump to a message in Interactions.
 - Five indicators summarize human input, autonomy per input, agent wall-clock time, parallelism and session switching. Coverage separates recorded, estimated and unresolved turns.
 - The opt-in daily API and CLI accept IANA time zones. Legacy calls keep UTC behavior. Lifecycle evidence travels through incremental sync, backfill and reconciliation.
