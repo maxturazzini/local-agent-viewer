@@ -1,6 +1,7 @@
 #dayview {
     /* A darker green keeps the human lane and its white counts legible. */
     --dv-human: #187454;
+    --dv-yellow-muted: color-mix(in srgb, var(--yellow) 48%, var(--white));
     --dv-grid: rgb(0 0 0 / 8%);
     --dv-parallel-one: color-mix(in srgb, var(--dodger-blue) 28%, var(--white));
     --dv-parallel-two: color-mix(in srgb, var(--dodger-blue) 52%, var(--white));
@@ -83,6 +84,7 @@
 .dv-info:is(:hover, :focus-visible) { color: var(--white); background: var(--dodger-blue); }
 .dv-panel { min-width: 0; }
 .dv-panel-header .filter-select { padding: 6px 10px; }
+#dvPause { min-width: 90px; }
 .dv-zoom { display: inline-flex; gap: 4px; background: var(--light-gray); padding: 3px; border-radius: 8px; }
 .dv-zoom .dv-btn { color: var(--dodger-blue); font-weight: 600; min-width: 33px; min-height: 28px; padding: 3px 10px; border: 0; border-radius: 6px; }
 .dv-zoom .dv-btn:disabled { background: transparent; opacity: 1; color: var(--dark-gray); }
@@ -139,6 +141,7 @@
 }
 .dv-explanation.dv-below { top: 100%; bottom: auto; }
 .dv-swatch { display: inline-block; flex: none; width: 12px; height: 10px; border-radius: 2px; }
+.dv-swatch.dv-long-pause { width: 18px; height: 0; border-top: 2px dashed var(--dim-gray); }
 .dv-symbol { font-weight: 700; font-style: normal; font-size: 14px; line-height: 1; }
 .dv-selection {
     display: flex;

@@ -203,6 +203,33 @@ class Activity(unittest.TestCase):
         segments = self.day(project_id=1)['rows'][0]['segments']
         self.assertEqual([(s['state'], s['other_inputs']) for s in segments],
                          [('execution', 0), ('return', 1), ('unknown', 0)])
+        self.assertTrue(segments[1]['human_return'])
+        self.assertEqual(segments[1]['return_sec'], 1800)
+
+    def test_return_across_midnight_preserves_full_duration(self):
+        self.session('A')
+        self.run_turn('A', -12, -10, True)
+        self.msg('A', 5)
+        gap = next(s for s in self.day()['rows'][0]['segments'] if s['state'] == 'return')
+        self.assertEqual((gap['start'], gap['end']), (stamp(0), stamp(5)))
+        self.assertTrue(gap['human_return'])
+        self.assertEqual(gap['return_sec'], 900)
+
+    def test_automatic_restarts_and_children_are_not_human_returns(self):
+        self.session('job')
+        self.db.execute("""INSERT INTO session_sources(session_id,project_id,source,entrypoint)
+                           VALUES('job',1,'claude_code','sdk-cli')""")
+        self.session('A')
+        self.session('child', parent='A')
+        for sid in ('job', 'A', 'child'):
+            self.run_turn(sid, 510, 515, True)
+            if sid == 'A':
+                self.event(sid, 540, 'turn_start', 'automatic')
+            else:
+                self.msg(sid, 540)
+        gaps = [s for row in self.day()['rows'] for s in row['segments'] if s['state'] == 'return']
+        self.assertEqual(len(gaps), 3)
+        self.assertTrue(all(not s['human_return'] and s['return_sec'] == 1500 for s in gaps))
 
 if __name__ == '__main__':
     unittest.main()

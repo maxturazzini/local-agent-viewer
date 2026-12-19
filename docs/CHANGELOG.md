@@ -3,6 +3,7 @@
 ## Unreleased
 
 LAV-116: Day View 2.0 tracks human interventions and overlapping agent work.
+- Long pauses defaults to 15 minutes. A thin gray connector marks longer gaps, pale yellow indicates intervening activity in another session, and explicit blocks remain orange. The threshold affects only the display. Automated restarts and child turns no longer appear as human responses.
 - The legend distinguishes yellow User Response Time from orange Agent Waiting for User, alongside Agent Execution Time and Subagent Execution Time.
 - The Privacy switch masks activity and subagent titles in all timeline modes, details, hover text and accessible labels. It starts on and remembers the choice locally. Project names remain visible.
 - Day View shares the dashboard palette, metric cards and chart containers. The dark green human activity lane keeps the counts legible. Only the arrow beside a project or activity opens Interactions in a new tab. Transcripts and cost tables remain available when Chart.js cannot load.

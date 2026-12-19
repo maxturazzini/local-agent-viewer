@@ -6,6 +6,10 @@ class DayView {
             'Time the agent or its subagents spent working on a request, including tool calls. Overlapping work within the group counts once.'],
         return: ['User Response Time', 'var(--yellow)',
             'From the agent’s reply to your next message in the same session. This can include breaks or work elsewhere. If you never return, no yellow bar appears.'],
+        elsewhere: ['Input elsewhere', 'var(--dv-yellow-muted)',
+            'Before returning, the same person interacted with another session during the displayed day. The pale yellow band covers the gap, not time spent on that other task.'],
+        deferred: ['Long pause', 'var(--dim-gray)',
+            'Time from the reply to the next human request reached the selected threshold. This display setting keeps the full duration and does not measure inactivity.'],
         blocked: ['Agent Waiting for User', 'var(--orange)',
             'The agent paused for an answer or permission. The log shows when it asked and when the wait ended. A subagent may still be working.'],
         unknown: ['Unknown', 'var(--dim-gray)',
@@ -55,6 +59,8 @@ class DayView {
         try {
             const savedMode = localStorage.getItem('dvMode');
             if (Array.from(ui.Mode.options).some(option => option.value === savedMode)) ui.Mode.value = savedMode;
+            const pause = localStorage.getItem('lav.day.longPauseMinutes');
+            if (Array.from(ui.Pause.options).some(option => option.value === pause)) ui.Pause.value = pause;
         } catch { /* the view still works when storage is disabled */ }
         ui.Mode.onchange = () => {
             try { localStorage.setItem('dvMode', ui.Mode.value); } catch { /* optional preference */ }
@@ -62,6 +68,12 @@ class DayView {
             this.render();
         };
         ui.ShowSubagents.onchange = () => this.render();
+        ui.Pause.onchange = () => {
+            try { localStorage.setItem('lav.day.longPauseMinutes', ui.Pause.value); } catch { /* session only */ }
+            this.clearSelection();
+            this.renderLegend();
+            this.renderCharts();
+        };
         const privacyKey = 'lav.day.privacy';
         this.activityNames = new Map();
         this.subagentNames = new Map();
@@ -275,12 +287,13 @@ class DayView {
         if (!this.classic) this.cards(ui.LegacyCards, legacy);
         ui.Legacy.hidden = this.classic;
         ui.Series.hidden = this.classic;
+        ui.PauseControl.hidden = this.classic;
         const { estimated, unknown } = analysis.coverage;
         ui.Meta.textContent = `${analysis.tz.replaceAll('_', ' ')} · ${visible.length} of ${rows.length} sessions shown`
             + (this.classic ? '' : ` · ${estimated} estimated turns · ${unknown} unresolved`);
         const hints = {
             activity: 'Select a marker or interval for details. Drag across the chart to zoom.',
-            waiting: 'Yellow shows time until your next message. Orange shows when the agent needed your input to continue.',
+            waiting: 'Response intervals end at your next request. Orange marks an explicit wait for your input.',
             parallelism: 'Highlights execution while multiple session groups are active.',
             classic: 'Session spans and overlap use legacy message-based statistics.',
         };
@@ -387,6 +400,14 @@ class DayView {
         return wrapper;
     }
 
+    returnStyle(segment) {
+        const minutes = Number(this.elements.Pause.value);
+        if (!minutes) return 'return';
+        // Use the entire interval even when midnight or zoom cuts the visible bar.
+        if (segment.return_sec >= minutes * 60) return 'deferred';
+        return segment.other_inputs > 0 ? 'elsewhere' : 'return';
+    }
+
     renderLegend() {
         this.hideTip();
         const host = this.elements.Legend;
@@ -395,10 +416,12 @@ class DayView {
             ['Subagent', 'var(--lilla)', 'A session started by another agent. Its bar covers the time between its first and last messages, including pauses.'],
         ] : [
             ...Object.entries(DayView.states)
+                .filter(([key]) => !['deferred', 'elsewhere'].includes(key) || this.elements.Pause.value !== '0')
                 .filter(([key]) => !key.startsWith('parallel') || this.elements.Mode.value === 'parallelism')
                 .filter(([key]) => !['noInput', 'withInput'].includes(key) || this.elements.Mode.value === 'waiting')
                 .filter(([key]) => key !== 'execution' || this.elements.Mode.value === 'activity')
-                .map(([, value]) => value),
+                .map(([key, value]) => key === 'deferred'
+                    ? [`Long pause ≥ ${this.elements.Pause.value} min`, null, value[2]] : value),
             ['Estimated', 'repeating-linear-gradient(135deg,var(--dim-gray) 0 2px,var(--light-gray) 2px 4px)',
                 'Diagonal stripes mean LAV inferred timing from messages or related subagent activity. The exact start or end may differ.'],
             ['Recorded', 'var(--dim-gray)', 'A solid bar means the log supplied the start and end of the turn. The bar color shows the activity.'],
@@ -412,7 +435,8 @@ class DayView {
             item.type = 'button';
             const swatch = this.html('i', symbol, symbol ? 'dv-symbol' : 'dv-swatch');
             swatch.setAttribute('aria-hidden', 'true');
-            swatch.style[symbol ? 'color' : 'background'] = color;
+            if (color) swatch.style[symbol ? 'color' : 'background'] = color;
+            else swatch.classList.add('dv-long-pause');
             item.append(swatch);
             item.append(document.createTextNode(label));
             return this.explain(item, 'dv-legend-' + index, explanation);
@@ -693,7 +717,9 @@ class DayView {
         const end = Math.min(layout.end, to);
         const mode = this.elements.Mode.value;
         const state = Object.hasOwn(DayView.states, segment.state) ? segment.state : 'unknown';
-        const base = row.is_subagent && state === 'execution' ? 'child' : state;
+        if (state === 'return' && (row.is_subagent || segment.human_return === false)) return;
+        const base = state === 'return' ? this.returnStyle(segment)
+            : row.is_subagent && state === 'execution' ? 'child' : state;
         const execution = state === 'execution';
         const parallel = mode === 'parallelism' && execution;
         const pieces = parallel ? this.parallelPieces(start, end) : [{ start, end, groups: 0 }];
@@ -709,6 +735,15 @@ class DayView {
                 'stroke-width': 1.5, fill: state === 'unknown' ? 'var(--white)' : color });
         }
         for (const piece of start < end ? pieces : []) {
+            if (base === 'deferred') {
+                // Preserve a touch target around the thin connector.
+                this.bar(group, layout, piece.start, piece.end, y + 17, 10, 'transparent', 1);
+                this.svg(group, 'line', {
+                    x1: layout.x(piece.start), x2: layout.x(piece.end), y1: y + 20, y2: y + 20,
+                    stroke: DayView.states.deferred[1], 'stroke-width': 1.5, 'stroke-dasharray': '5 4',
+                });
+                continue;
+            }
             const parallelState = `parallel${Math.max(1, Math.min(4, piece.groups))}`;
             let paint = parallel && base !== 'child' ? parallelState : base;
             if (mode === 'waiting' && execution && base !== 'child') {
@@ -971,17 +1006,19 @@ class DayView {
         this.highlightRange = [Date.parse(segment.start), Date.parse(segment.end)];
         const title = DayView.states[state][0];
         const fields = [
-            ['Lead time', 'lead_sec'], ['Agent response time', 'response_sec'], ['User Response Time', 'return_sec'],
+            ['Lead time', 'lead_sec'], ['Agent response time', 'response_sec'],
+            [segment.human_return === false ? 'Gap to next turn' : 'User Response Time', 'return_sec'],
             ['Cycle time', 'cycle_sec'], ['Autonomy', 'autonomy_sec'],
         ];
         this.showDetails(key, `${title} · ${segment.confidence}`, this.rowTitle(row), [
             ['Project', row.project_name],
             ['Interval', `${this.time(segment.start, true)} → ${this.time(segment.end, true)}`],
+            ...(state === 'deferred' ? [['Long pause threshold', this.elements.Pause.value + ' min']] : []),
             ['Turn start', this.time(segment.turn_start, true)],
             ['Terminal response', this.time(segment.response, true)],
             ['Completion', this.time(segment.completion, true)],
             ...fields.map(([label, field]) => [label, this.duration(segment[field])]),
-            ['Other inputs', segment.other_inputs], ['Other projects', segment.other_projects],
+            ['Other inputs this day', segment.other_inputs], ['Other projects this day', segment.other_projects],
             ['Peak groups', segment.peak], ['Subagents', segment.subagents],
         ], this.interactionLink(row, segment.message_id));
     }

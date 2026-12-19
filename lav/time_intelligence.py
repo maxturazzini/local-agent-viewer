@@ -113,6 +113,7 @@ class Turn:
     waits: list = field(default_factory=list)
     children: list = field(default_factory=list)
     following: float | None = None
+    following_human: bool = False
 
     @property
     def execution(self):
@@ -159,7 +160,8 @@ def _turns(messages, events):
     for i, (start, mid, tid, human) in enumerate(anchors):
         following = anchors[i+1][0] if i+1 < len(anchors) else None
         limit = following if following is not None else float('inf')
-        turn = Turn(start, mid, human, following=following)
+        turn = Turn(start, mid, human, following=following,
+                    following_human=following is not None and anchors[i+1][3])
         turns.append(turn)
         if human:
             markers.append((start, mid, 'request'))
@@ -414,7 +416,13 @@ def get_activity_day(conn, date_str, *, tz='UTC', project_id=None, user_id=None,
                 spans.append((start, start, 'unknown' if end is None else 'execution'))
             follow = turn.following
             terminal = None if end is None else 'interrupted' if turn.aborted else 'completed'
+            # Keep raw next-turn gaps for compatibility. Only a human request
+            # returning to a top-level conversation qualifies as user response.
+            human_return = (root and info['origin'] not in ('automated', 'harness')
+                            and turn.following_human and not turn.aborted
+                            and turn.response is not None and follow >= turn.response)
             details = dict(confidence=confidence, message_id=turn.message_id, terminal_kind=terminal,
+                           human_return=human_return,
                            turn_start=_iso(start), response=_iso(turn.response),
                            completion=_iso(completion),
                            lead_sec=round(completion-start, 3) if completion else None,

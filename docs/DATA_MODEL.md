@@ -344,4 +344,6 @@ Switches follow each user's chronological sequence on the day, counting transiti
 
 The opt-in API adds `rows[].segments` and `analysis` with local-day UTC boundaries, IANA zone, metrics, coverage, interventions and concurrency levels. `analysis.concurrency` is a step series. Each sample applies up to the following sample. Legacy `worktime` uses the existing five-minute message gap and ten-minute assistant cap. Session span counts include gaps.
 
+The raw gap to the next turn remains in `return_sec`. The client shows a user response band when `human_return` identifies a subsequent human request in a top-level session outside known harness and automated origins. The threshold compares the full gap with the selected minutes before clipping for midnight or zoom. A long pause takes visual precedence over intervening inputs. The detail panel reports those inputs within the displayed day, including anonymous off-filter activity. This is a local display convention. It establishes neither time spent away nor human effort.
+
 Incremental export and the reconciliation manifest include lifecycle-only activity. A consumer can still read older snapshots and packages without the table. Use a bounded parse and reconciliation to recover past evidence from available files. The read path never modifies historical data.
