@@ -335,6 +335,8 @@ Each layer is independent — the core works with just layer 1. Classification a
 
 Hover, focus or tap the **ⓘ** beside a metric or a timeline legend label for its definition. Press Escape or tap elsewhere to close the explanation.
 
+Two independent groups running together for ten minutes contribute **10 minutes of Agent wall-clock** and **20 minutes of Agent work**. **Autonomy per input** divides the full work of measurable human-initiated turns started that day by their eligible inputs. Its tooltip shows both figures. Scheduled jobs count toward daily work only, and turns continuing after midnight contribute their full duration to the starting day's autonomy average.
+
 **Activity** keeps a faint, continuous project bar behind the execution intervals. The yellow band runs from a terminal response to your next request in that conversation. A child can keep working during this time. Expand a row or choose **Show subagents** to see individual workers. **End-to-end (classic)** shows continuous spans and the original statistics.
 
 **Waiting** distinguishes execution intervals that contain an input from the same user in another session. Hollow markers show activity outside the selected project, host or source. Select one to widen those filters. A gap in LAV can include work elsewhere, reading, or time away. **Parallelism** shows how many independent agent groups were executing together. A parent and its overlapping children count as one group.

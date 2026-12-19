@@ -53,6 +53,19 @@ class Activity(unittest.TestCase):
     def day(self, **kw):
         return get_activity_day(self.db, DAY, **kw)
 
+    def test_autonomy_uses_work_across_groups_and_skips_scheduled_jobs(self):
+        for sid in ('A', 'B', 'scheduled'):
+            self.session(sid)
+            self.run_turn(sid, 540, 550)
+        self.db.execute("""INSERT INTO session_sources(session_id,project_id,source,entrypoint)
+                           VALUES('scheduled',1,'claude_code','sdk-cli')""")
+        metrics = self.day()['analysis']['metrics']
+        self.assertEqual(metrics['agent_wallclock_sec'], 600)
+        self.assertEqual(metrics['agent_work_sec'], 1800)
+        self.assertEqual(metrics['autonomy_work_sec'], 1200)
+        self.assertEqual(metrics['autonomy_inputs'], 2)
+        self.assertEqual(metrics['autonomy_sec'], 600)
+
     def test_overlap_and_external_markers(self):
         self.session('A')
         self.session('secret', project=2, host=2)

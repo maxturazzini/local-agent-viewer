@@ -43,7 +43,7 @@ Keep the legacy keys, including `rows`, `concurrency` and `worktime`, in the act
 
 ## Interaction design
 
-Give the timeline priority below five indicators for inputs, autonomy per input, wall-clock time, parallelism and switches. Keep technical counts, historical heuristics, measurements by concurrency level and coverage expandable. Preserve the last selected mode locally.
+Give the timeline priority below six indicators for inputs, autonomy per input, agent wall-clock, agent work, parallelism and switches. Keep technical counts, historical heuristics, measurements by concurrency level and coverage expandable. Preserve the last selected mode locally.
 
 - **Activity** overlays execution, explicit waits and response-to-return bands on continuous project-colored session spans. Keep a separate lane for human input and collapse crowded markers into expandable counts.
 - **Waiting** distinguishes execution with and without other same-user interventions. Use hollow markers outside the visible filters and let the user expand the context explicitly. Avoid assigning personal idle time, hours saved or productivity scores.

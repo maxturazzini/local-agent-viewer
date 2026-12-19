@@ -472,11 +472,13 @@ def get_activity_day(conn, date_str, *, tz='UTC', project_id=None, user_id=None,
                           subagent_sessions=sum(bool(r['is_subagent']) for r in rows.values()))
     wall = _duration(tracks['groups'])
     total = round(sum(b-a for a, b in tracks['groups']), 3)
-    metrics.update(human_inputs=len(inputs), autonomy_inputs=sum(n for _, n in samples),
+    autonomy_work = round(sum(seconds for seconds, _ in samples), 3)
+    autonomy_inputs = sum(count for _, count in samples)
+    metrics.update(human_inputs=len(inputs), autonomy_inputs=autonomy_inputs,
+                   autonomy_work_sec=autonomy_work,
                    execution_with_other_input_sec=_duration(with_other_input),
                    execution_without_other_input_sec=_duration(_without(without_other_input, with_other_input)),
-                   autonomy_sec=round(sum(x for x, _ in samples)/sum(n for _, n in samples), 3)
-                   if samples else None,
+                   autonomy_sec=round(autonomy_work / autonomy_inputs, 3) if autonomy_inputs else None,
                    agent_work_sec=total, agent_wallclock_sec=wall,
                    parallelism=round(total/wall, 3) if wall else None,
                    session_switches=sum(p['session_switch'] for p in inputs),

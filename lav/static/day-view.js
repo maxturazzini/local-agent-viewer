@@ -231,12 +231,14 @@ class DayView {
             ['Human inputs', metrics.human_inputs,
                 'How many times you sent a request, answered a question, made an approval decision or interrupted an agent within these filters. Automatic tool results are excluded.'],
             ['Autonomy per input', this.duration(metrics.autonomy_sec),
-                'Average agent work per human input. For example, 12 minutes of work across 3 inputs gives 4 minutes per input. Explicit waits are excluded.\n\n' +
+                'Average agent work per human input. Two independent agents working for 10 minutes each contribute 20 minutes of work. With 2 inputs, that averages 10 minutes per input.\n\n' +
                 (metrics.autonomy_inputs
-                    ? `This calculation uses ${metrics.autonomy_inputs} inputs from measurable turns started on this day. Interruptions and inputs for unresolved turns can appear in Human inputs without counting here.`
+                    ? this.autonomyFormula(metrics) + 'Only measurable turns started by a person on this day count, including work past midnight. Explicit waits and interruption markers are excluded.'
                     : 'No human-initiated turn starting on this day has a measurable duration yet.')],
             ['Agent wall-clock', this.duration(metrics.agent_wallclock_sec),
-                'How long at least one agent was working. If two agents work together from 9:00 to 9:10, the clock records 10 minutes.'],
+                'Elapsed time with at least one agent working. If two independent agents both work from 9:00 to 9:10, the clock records 10 minutes.'],
+            ['Agent work', this.duration(metrics.agent_work_sec),
+                'Total work across independent agent groups on this day. Two groups working from 9:00 to 9:10 contribute 20 minutes. Overlaps within a parent and its subagents count once. Automated runs are included.'],
             ['Parallelism', metrics.parallelism == null ? '—' : `${metrics.parallelism.toFixed(2)}×`,
                 'Average number of agent groups working at once during active time. Two groups working together for 10 minutes contribute 20 minutes of work in 10 minutes, or 2×. A parent and its subagents form one group.'],
             ['Session switches', metrics.session_switches,
@@ -258,6 +260,13 @@ class DayView {
         this.renderCoverage(analysis);
         this.renderLegend();
         this.renderCharts();
+    }
+
+    autonomyFormula(metrics) {
+        const inputs = metrics.autonomy_inputs;
+        const label = inputs === 1 ? 'input' : 'inputs';
+        if (metrics.autonomy_work_sec == null) return `Based on ${inputs} eligible ${label}. `;
+        return `${this.duration(metrics.autonomy_work_sec)} of eligible work ÷ ${inputs} ${label} ≈ ${this.duration(metrics.autonomy_sec)} per input.\n\n`;
     }
 
     cards(host, values) {
@@ -292,9 +301,10 @@ class DayView {
             ]),
             this.definitions([
                 ['Human inputs', 'Requests, approvals and interruptions for the selected filters.'],
-                ['Autonomy per input', 'Full group execution for measured turns starting today divided by their human inputs. Scheduled jobs and unresolved turns are excluded.'],
+                ['Autonomy per input', 'Agent work for measurable turns started by a person on the selected day, divided by the inputs for those turns.'],
                 ['Agent wall-clock', 'Elapsed execution time, counting overlapping work once.'],
-                ['Parallelism', 'Summed agent work divided by agent wall-clock.'],
+                ['Agent work', 'Sum of execution time across independent groups, including simultaneous work.'],
+                ['Parallelism', 'Agent work divided by agent wall-clock.'],
                 ['Session switches', 'Consecutive human inputs that switch sessions.'],
                 ['Open session spans', 'Sessions between the first and last observed activity.'],
                 ['Waiting', 'An input elsewhere is a point in time. A gap does not establish that a person was idle.'],
@@ -307,7 +317,7 @@ class DayView {
                 ['Remaining execution time', this.duration(metrics.execution_without_other_input_sec)],
                 ['Interruptions', metrics.interruptions],
                 ['Completions', metrics.completions],
-                ['Summed agent work', this.duration(metrics.agent_work_sec)],
+                ...(metrics.autonomy_work_sec == null ? [] : [['Work used for autonomy', this.duration(metrics.autonomy_work_sec)]]),
                 ['Subagent work', this.duration(metrics.subagent_work_sec)],
                 ...Object.entries(metrics.concurrency_seconds || {}).map(([count, seconds]) =>
                     [`${count} active ${count === '1' ? 'group' : 'groups'}`, this.duration(seconds)]),
