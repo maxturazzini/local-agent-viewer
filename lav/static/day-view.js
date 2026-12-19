@@ -62,6 +62,25 @@ class DayView {
             this.render();
         };
         ui.ShowSubagents.onchange = () => this.render();
+        const privacyKey = 'lav.day.privacy';
+        this.activityNames = new Map();
+        this.subagentNames = new Map();
+        try { ui.Privacy.checked = localStorage.getItem(privacyKey) !== 'off'; } catch { /* default on */ }
+        const updatePrivacy = () => {
+            // Discard any old titles, even while the tab is hidden or loading.
+            this.clearSelection();
+            ui.ChartHost.replaceChildren();
+            this.renderCharts();
+        };
+        ui.Privacy.onchange = () => {
+            updatePrivacy();
+            try { localStorage.setItem(privacyKey, ui.Privacy.checked ? 'on' : 'off'); } catch { /* session only */ }
+        };
+        window.addEventListener('storage', event => {
+            if (event.key !== privacyKey && event.key !== null) return;
+            ui.Privacy.checked = event.newValue !== 'off';
+            updatePrivacy();
+        });
         ui.ZoomOut.onclick = () => this.zoom(2);
         ui.ZoomIn.onclick = () => this.zoom(.5);
         ui.ZoomReset.onclick = () => this.setRange(null);
@@ -189,7 +208,13 @@ class DayView {
 
     get classic() { return this.elements.Mode.value === 'classic'; }
     key(row, sessionId = row.session_id) { return JSON.stringify([row.project_id, sessionId]); }
-    rowTitle(row) { return row?.title || row?.summary || row?.display || 'Untitled session'; }
+    rowTitle(row) {
+        if (!this.elements.Privacy.checked) return row.title || row.summary || row.display || 'Untitled session';
+        const aliases = row.is_subagent ? this.subagentNames : this.activityNames;
+        const key = this.key(row);
+        if (!aliases.has(key)) aliases.set(key, aliases.size + 1);
+        return (row.is_subagent ? 'Subagent ' : 'Activity ') + aliases.get(key);
+    }
     time(value, detailed = false) {
         if (value == null) return '—';
         const date = new Date(value);

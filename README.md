@@ -333,6 +333,8 @@ Each layer is independent — the core works with just layer 1. Classification a
 
 ### Reading Day View
 
+**Privacy** next to **Show subagents** replaces activity and subagent titles with numbered labels throughout Day View. It starts on and remembers your preference in this browser. Project names remain visible. Opening a conversation in Interactions shows the original transcript.
+
 Hover, focus or tap the **ⓘ** beside a metric or a timeline legend label for its definition. Press Escape or tap elsewhere to close the explanation.
 
 Hover over a project or activity name, then select **↗** to open the filtered Interactions list or the conversation in a new tab. Only the arrow opens a tab. It also appears on keyboard focus and stays visible on touch devices. The separate **▸** expands subagents without leaving Day View.

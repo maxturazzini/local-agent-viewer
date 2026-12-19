@@ -35,6 +35,30 @@
 #dayview :focus-visible { outline: 2px solid var(--dodger-blue); outline-offset: 2px; }
 .dv-mode, .dv-toggle, .dv-series { font-size: .82rem; }
 .dv-toggle, .dv-series label { cursor: pointer; }
+.dv-privacy input {
+    appearance: none;
+    width: 38px;
+    height: 22px;
+    padding: 3px;
+    border: 0;
+    border-radius: 12px;
+    background: var(--dim-gray);
+    cursor: pointer;
+}
+.dv-privacy input::before {
+    content: '';
+    display: block;
+    width: 16px;
+    height: 16px;
+    border-radius: 50%;
+    background: var(--white);
+}
+.dv-privacy input:checked { background: var(--dodger-blue); }
+.dv-privacy input:checked::before { transform: translateX(16px); }
+@media (forced-colors: active) {
+    .dv-privacy input { appearance: auto; }
+    .dv-privacy input::before { display: none; }
+}
 .dv-date { min-width: 128px; }
 .dv-status { background: var(--light-gray); padding: 18px; border-radius: 10px; margin-bottom: 10px; }
 .dv-cards { grid-template-columns: repeat(auto-fit, minmax(min(150px, 100%), 1fr)); }
