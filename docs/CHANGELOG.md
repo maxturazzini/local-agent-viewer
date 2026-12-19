@@ -2,17 +2,12 @@
 
 ## Unreleased
 
-LAV-34: Simplify the Interactions table and restore the transcript close icon in WebKit.
-- Project names keep a small color dot. Classifications and numeric columns use neutral text, with aligned digits for token counts, costs and message counts.
-- Sensitivity initials show their full labels on hover, keyboard focus or tap. Opening a transcript still shows the full rating in its classification panel.
-- The close icon has an explicit size in both the dock and popup. A saved dock width now fits smaller windows. The Columns menu stays on screen when the filters wrap.
-
 ## 0.3.0 — 2026-12-19
 
 ### Highlights
 
 - **Time Intelligence and Day View** connect period comparisons to the underlying session timeline. Compare agent work with elapsed time, inspect P50 and P90, and see when agents explicitly waited for a person. [Explore the two views](../README.md#reading-time-intelligence).
-- **Interactions and Tags** share date presets. Search supports exclusions, the interaction list supports cost ranges and sorting, and Tags lets you browse complete rankings and hide people and client names.
+- **Interactions and Tags** share date presets. Search supports exclusions, the interaction list supports cost ranges, sorting and compact sensitivity labels, and Tags lets you browse complete rankings and hide people and client names.
 - **Costs and data quality** improve with per-request Codex usage, nested subagent totals, cache and long-context pricing, and `lav reconcile` for recovering missing rows on collectors.
 - **Imports and search** cover Codex code-mode tools, compressed Codex history, split ChatGPT exports and more Cowork sessions. CLI and MCP searches can find sessions active during a period and filter by origin.
 - **Operations** benefit from faster incremental parsing and entity builds. HTTP MCP clients can send a bearer token in the request header and use the same network allowlist as the LAV server.
@@ -146,6 +141,11 @@ LAV-94: Improve discovery, matching and retry behavior for Cowork remote session
 - Discover additional IDs in Desktop web storage. An ID found only there needs a matching `remote_cowork` digest to avoid importing Remote Control mirrors.
 - Import session IDs and explicit project names with `--cloud-list FILE`. These names take precedence over folder matches. Re-parsing applies the sidecar project to existing rows.
 - In the first test run, 20 of 52 IDs yielded transcripts. The remaining 32 had no cloud transcript (15), no longer existed (9) or required a repository checkout (8). Of 18 additional IDs found in Desktop storage, seven matched a Cowork digest. The cloud list identified another 33 sessions missing from the local inventory.
+
+LAV-34: Simplify the Interactions table and restore the transcript close icon in WebKit.
+- Project names keep a small color dot. Classifications and numeric columns use neutral text, with aligned digits for token counts, costs and message counts.
+- Sensitivity initials show their full labels on hover, keyboard focus or tap. Opening a transcript still shows the full rating in its classification panel.
+- The close icon has an explicit size in both the dock and popup. A saved dock width now fits smaller windows. The Columns menu stays on screen when the filters wrap.
 
 ### Other changes
 
