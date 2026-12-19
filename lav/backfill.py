@@ -40,6 +40,7 @@ import time
 from pathlib import Path
 from typing import Dict, List, Tuple
 
+from lav.session_events import EVENT_COLUMNS
 from lav.config import UNIFIED_DB_PATH
 from lav.parsers.jsonl import (
     init_db,
@@ -102,6 +103,7 @@ CHILD_TABLES: List[Tuple[str, List[str], bool]] = [
         "tool_call_id", "is_error", "duration_ms", "error_text",
         "kind",
     ], True),
+    ("session_events", list(EVENT_COLUMNS), True),
 ]
 
 def _assert_outcome_columns_shipped():
@@ -203,13 +205,21 @@ def build_id_maps(conn: sqlite3.Connection) -> Tuple[Dict[int, int], Dict[int, i
     return proj_map, user_map, host_map
 
 
-def select_active_sessions(conn: sqlite3.Connection, since: str) -> List[Tuple[str, int]]:
-    """Return (session_id, src_project_id) for sessions active after --since.
+def _snapshot_has_events(conn):
+    return conn.execute(
+        "SELECT 1 FROM src.sqlite_master WHERE type = 'table' AND name = 'session_events'"
+    ).fetchone() is not None
 
-    "Active" = COALESCE(MAX(messages.timestamp), c.timestamp) > since. Same
-    logic as LAV-46 export_sessions, applied to the attached snapshot.
-    """
-    rows = conn.execute("""
+
+def select_active_sessions(conn: sqlite3.Connection, since: str) -> List[Tuple[str, int]]:
+    """Return snapshot sessions with recent messages or lifecycle events."""
+    events = _snapshot_has_events(conn)
+    event_clause = """
+        OR EXISTS (SELECT 1 FROM src.session_events e
+                   WHERE e.session_id = c.session_id AND e.project_id = c.project_id
+                     AND e.timestamp > ?)
+    """ if events else ""
+    rows = conn.execute(f"""
         SELECT c.session_id, c.project_id
         FROM src.interactions c
         LEFT JOIN (
@@ -218,7 +228,8 @@ def select_active_sessions(conn: sqlite3.Connection, since: str) -> List[Tuple[s
             GROUP BY session_id, project_id
         ) m ON m.session_id = c.session_id AND m.project_id = c.project_id
         WHERE COALESCE(m.last_msg_ts, c.timestamp) > ?
-    """, (since,)).fetchall()
+        {event_clause}
+    """, (since, since) if events else (since,)).fetchall()
     return [(r[0], r[1]) for r in rows]
 
 
@@ -317,6 +328,8 @@ def copy_child_table(conn: sqlite3.Connection,
                      user_map: Dict[int, int],
                      host_map: Dict[int, int]) -> int:
     """INSERT OR IGNORE rows from src.<table> filtered to timestamp > since."""
+    if table == "session_events" and not _snapshot_has_events(conn):
+        return 0
     cols = columns
     placeholders = ",".join(["?"] * len(cols))
     insert_sql = f"INSERT OR IGNORE INTO {table} ({','.join(cols)}) VALUES ({placeholders})"
@@ -367,7 +380,7 @@ def copy_child_table(conn: sqlite3.Connection,
 
 
 def advance_cursor(conn: sqlite3.Connection, agent: str, since_used: str) -> str:
-    """Set parse_state.last_pull:<agent> to MAX(snapshot.message.timestamp) — but
+    """Set last_pull:<agent> to the newest message or lifecycle event in the snapshot — but
     never regress below the current value. Historical backfills run against an
     older snapshot than what the live cursor may have already reached via
     regular incremental pulls, so we take MAX(current, new).
@@ -380,6 +393,12 @@ def advance_cursor(conn: sqlite3.Connection, agent: str, since_used: str) -> str
         WHERE s.timestamp > ?
     """, (since_used,)).fetchone()
     snapshot_max = (row[0] if row and row[0] else since_used)
+    if _snapshot_has_events(conn):
+        event_max = conn.execute(
+            "SELECT MAX(timestamp) FROM src.session_events WHERE timestamp > ?", (since_used,)
+        ).fetchone()[0]
+        if event_max:
+            snapshot_max = max(snapshot_max, event_max)
 
     key = f"last_pull:{agent}"
     cur = conn.execute(

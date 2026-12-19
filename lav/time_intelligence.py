@@ -1,0 +1,489 @@
+"""Day View 2.0 — reconstruct turns before clipping them to a local day.
+
+All internal boundaries are UTC epoch seconds. A root gets a union of its
+own and its descendants' execution. A person contributes point events only.
+"""
+import json
+from bisect import bisect_left, bisect_right
+from collections import Counter, defaultdict
+from dataclasses import dataclass, field
+from datetime import UTC, date, datetime, time, timedelta
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+
+from lav.parsers.jsonl import strip_system_tags
+from lav.queries import (
+    _descendant_closure, _in_chunks, _join_session_sources, _origin_class_expr,
+    _table_columns, get_day_bundle, run_query,
+)
+
+
+def _iso(t):
+    if t is not None:
+        return datetime.fromtimestamp(t, UTC).isoformat(timespec='milliseconds').replace('+00:00', 'Z')
+
+
+def _seconds(value):
+    try:
+        dt = datetime.fromisoformat(value)
+        return (dt if dt.tzinfo else dt.replace(tzinfo=UTC)).timestamp()
+    except (ValueError, TypeError, OverflowError, OSError):
+        return None
+
+
+def _bounds(day, tz):
+    try:
+        zone = ZoneInfo(tz)
+        d = date.fromisoformat(day)
+        start = datetime.combine(d, time.min, zone)
+        return start.timestamp(), (start + timedelta(days=1)).timestamp()
+    except (OverflowError, ValueError, TypeError, ZoneInfoNotFoundError) as exc:
+        raise ValueError("Invalid calendar date or IANA timezone") from exc
+
+
+def _union(intervals):
+    merged = []
+    for a, b in sorted(intervals):
+        if b <= a:
+            continue
+        if merged and a <= merged[-1][1]:
+            merged[-1] = merged[-1][0], max(b, merged[-1][1])
+        else:
+            merged.append((a, b))
+    return merged
+
+
+def _duration(intervals):
+    return round(sum(b - a for a, b in _union(intervals)), 3)
+
+
+def _without(intervals, gaps):
+    """Remove blocking waits. Work on another branch can still cover a wait."""
+    result = []
+    for a, b in _union(intervals):
+        for x, y in _union(gaps):
+            if y <= a or x >= b:
+                continue
+            if x > a:
+                result.append((a, x))
+            a = max(a, y)
+        if b > a:
+            result.append((a, b))
+    return result
+
+
+def _visible(content, human):
+    """Recognize plain exports and text/image blocks, never tool traffic."""
+    if not isinstance(content, str) or not content:
+        return False
+    raw = content.strip()
+    if raw in ('[]', 'null'):
+        return False
+    if raw.startswith(('[{', '"')):
+        try:
+            blocks = json.loads(raw)
+        except (ValueError, RecursionError):
+            blocks = raw
+        if isinstance(blocks, list):
+            if human and any(isinstance(b, dict) and b.get('type') == 'image' for b in blocks):
+                return True
+            raw = ' '.join(b['text'] for b in blocks if isinstance(b, dict)
+                           and b.get('type') in ('text', 'input_text', 'output_text')
+                           and isinstance(b.get('text'), str))
+        elif isinstance(blocks, str):
+            raw = blocks
+    if not human:
+        return bool(raw.strip())
+    if raw.lstrip().startswith(('[Request interrupted by user', '<teammate-message', '<agent-message',
+                                 'Another Claude session sent a message:', '[Image: source:', '<task>',
+                                 '<realtime_delegation', '<codex_delegation', '<scheduled-task',
+                                 'This session is being continued from a previous conversation')):
+        return False
+    return bool(strip_system_tags(raw))
+
+
+@dataclass
+class Turn:
+    start: float
+    message_id: int | None
+    human: bool = True
+    response: float | None = None
+    end: float | None = None
+    recorded: bool = False
+    aborted: bool = False
+    waits: list = field(default_factory=list)
+    children: list = field(default_factory=list)
+    following: float | None = None
+
+    @property
+    def execution(self):
+        return _without([(self.start, self.end)], self.waits) if self.end is not None else []
+
+
+def _turns(messages, events):
+    """Prefer lifecycle events. Fallback uses the final visible text before
+    the next prompt. A trailing tool call invalidates earlier progress text.
+    """
+    ids = {m['uuid']: m['id'] for m in messages if m['uuid']}
+    prompts = [m for m in messages if m['type'] == 'user' and m['visible']]
+    starts = {}
+    groups = defaultdict(list)
+    for event in events:
+        tid = event['turn_id']
+        if tid:
+            groups[tid].append(event)
+            if event['event_type'] in ('turn_start', 'human'):
+                starts.setdefault(tid, event['t'])
+    # A session can contain both fully instrumented and legacy turns after
+    # partial backfill or sync. Pair by message identity before using proximity.
+    anchors = []
+    represented = {ids.get(e['message_uuid']) for e in events
+                   if e['event_type'] in ('context', 'abort', 'wait_end')}
+    for tid, t in starts.items():
+        group = groups[tid]
+        humans = [e for e in group if e['event_type'] == 'human']
+        launch = humans[0] if humans else group[0]
+        msg_id = ids.get(launch['message_uuid'])
+        if msg_id is None:
+            msg_id = next((p['id'] for p in prompts if abs(p['t'] - launch['t']) <= 1
+                           and p['id'] not in represented), None)
+        anchors.append((launch['t'] if humans else t, msg_id, tid, bool(humans or msg_id)))
+        represented.add(msg_id)
+        represented.update(ids.get(e['message_uuid']) for e in humans)
+    for prompt in prompts:
+        if prompt['id'] not in represented:
+            anchors.append((prompt['t'], prompt['id'], None, True))
+    anchors.sort(key=lambda item: item[0])
+    turns, markers = [], []
+    assistants = [m for m in messages if m['type'] == 'assistant']
+    times = [m['t'] for m in assistants]
+    for i, (start, mid, tid, human) in enumerate(anchors):
+        following = anchors[i+1][0] if i+1 < len(anchors) else None
+        limit = following if following is not None else float('inf')
+        turn = Turn(start, mid, human, following=following)
+        turns.append(turn)
+        if human:
+            markers.append((start, mid, 'request'))
+        signals = groups[tid] if tid else [e for e in events if start <= e['t'] < limit]
+        pending = {}
+        for e in signals:
+            t, kind = e['t'], e['event_type']
+            if t < start:
+                continue
+            ref = e['event_key'].partition(':')[2]
+            # Background notifications can cause additional end_turn blocks
+            # hours later without a fresh human launch.
+            if kind == 'response' and turn.response is None:
+                turn.response = t
+            elif kind in ('turn_complete', 'abort'):
+                turn.end = t
+                turn.aborted = kind == 'abort'
+                if turn.aborted:
+                    markers.append((t, ids.get(e['message_uuid']), 'interrupt'))
+            elif kind == 'wait_start':
+                pending[ref] = t
+            elif kind == 'wait_end' and ref in pending:
+                turn.waits.append((pending.pop(ref), t))
+                if not turn.aborted:
+                    markers.append((t, ids.get(e['message_uuid']), 'approval'))
+            elif kind == 'human' and t > start:
+                markers.append((t, ids.get(e['message_uuid']), 'request'))
+        if turn.end is None:
+            turn.end = turn.response
+        turn.recorded = bool(tid and turn.end is not None)
+        if not tid and turn.end is None:
+            # Ties at millisecond resolution use insertion order.
+            j = bisect_right(times, limit) - 1
+            while j >= 0 and times[j] == limit and assistants[j]['id'] >= (anchors[i+1][1] or 0):
+                j -= 1
+            # A later background message must not silently extend an earlier
+            # visible answer through a long period with no assistant activity.
+            for idx in range(bisect_left(times, start), j):
+                if times[idx+1] - times[idx] > 600 and assistants[idx]['visible']:
+                    j = idx
+                    break
+            if j >= 0 and (times[j] > start or
+                           (times[j] == start and assistants[j]['id'] > (mid or 0))):
+                if assistants[j]['visible']:
+                    turn.response = turn.end = times[j]
+        if turn.end is not None:
+            turn.waits.extend((a, turn.end) for a in pending.values() if a < turn.end)
+            turn.waits = _union((a, min(b, turn.end)) for a, b in turn.waits)
+    return turns, markers
+
+
+def _read_sessions(conn, lo, hi, user_id):
+    """Use timestamp indexes to find the day's conversations, then load their
+    boundaries by session, including neighboring turns across midnight.
+    """
+    events_available = bool(_table_columns(conn, 'session_events'))
+    bounds = (_iso(lo)[:19], _iso(hi)[:19])
+    active = set()
+    for table in (['messages', 'session_events'] if events_available else ['messages']):
+        active.update(r[0] for r in conn.execute(
+            f'SELECT DISTINCT session_id FROM {table} WHERE timestamp >= ? AND timestamp < ?', bounds))
+    # A recorded multi-day run can span an entire day without a message.
+    if events_available:
+        active.update(r[0] for r in conn.execute("""
+            SELECT DISTINCT e.session_id FROM session_events e
+            WHERE e.timestamp >= ? AND e.event_type IN ('turn_complete','abort','response')
+              AND (julianday(e.timestamp)-e.duration_ms/86400000.0 < julianday(?)
+                   OR EXISTS (SELECT 1 FROM session_events s WHERE s.session_id=e.session_id
+                        AND s.project_id=e.project_id AND s.timestamp < ?
+                        AND s.turn_id=e.turn_id AND s.event_type IN ('turn_start','human')))
+            """, (bounds[1], bounds[0], bounds[0])))
+    meta = {}
+    def load(sids):
+        for chunk in _in_chunks(sids):
+            marks = ','.join('?' for _ in chunk)
+            for row in run_query(conn, f"""
+                SELECT c.session_id,c.project_id,c.user_id,c.host_id,c.parent_session_id,
+                       c.display,c.summary,p.name project_name,ss.source,
+                       {_origin_class_expr()} origin
+                FROM interactions c {_join_session_sources('c')}
+                LEFT JOIN projects p ON p.id=c.project_id
+                WHERE c.session_id IN ({marks})""", chunk):
+                if user_id is None or row['user_id'] == user_id:
+                    meta[row['session_id'], row['project_id']] = row
+    seen = set()
+    while active:
+        load(active)
+        seen.update(active)
+        active = {r['parent_session_id'] for r in meta.values() if r['parent_session_id']} - seen
+    roots = {k for k, r in meta.items() if not r['parent_session_id'] or r['parent_session_id'] == k[0]}
+    families = _descendant_closure(conn, roots) if roots else {}
+    load({k[0] for children in families.values() for k in children} - seen)
+    messages, events = defaultdict(list), defaultdict(list)
+    for chunk in _in_chunks({k[0] for k in meta}):
+        marks = ','.join('?' for _ in chunk)
+        for table, target, cols in (
+            ('messages', messages, 'id,uuid,type,content'),
+            ('session_events', events, 'event_key,event_type,turn_id,message_uuid'),
+        ):
+            if table == 'session_events' and not events_available:
+                continue
+            sql = f"SELECT session_id,project_id,timestamp,{cols} FROM {table} WHERE session_id IN ({marks})"
+            if table == 'messages':
+                sql += " AND type IN ('user','assistant')"
+            cur = conn.execute(sql, chunk)
+            names = [col[0] for col in cur.description]
+            for values in cur:
+                key = values[0], values[1]
+                t = _seconds(values[2])
+                if key in meta and t is not None:
+                    item = dict(zip(names[3:], values[3:]), t=t)
+                    if table == 'messages':
+                        # Do not retain large tool outputs or transcript bodies.
+                        item['visible'] = _visible(item.pop('content'), item['type'] == 'user')
+                    target[key].append(item)
+    for rows in messages.values():
+        rows.sort(key=lambda m: (m['t'], m['id']))
+    for rows in events.values():
+        rows.sort(key=lambda e: (e['t'], e['event_type'] == 'wait_end'))
+    return meta, families, {k: _turns(messages[k], events[k]) for k in meta}
+
+
+def _curve(lo, hi, tracks):
+    """Sweep simultaneous changes together. The level at t applies to [t, next)."""
+    changes = defaultdict(Counter)
+    changes[lo]
+    changes[hi]
+    for name, intervals in tracks.items():
+        for a, b in intervals:
+            if b > a:
+                changes[a][name] += 1
+                changes[b][name] -= 1
+    levels = Counter(dict.fromkeys(tracks, 0))
+    points, distribution = {}, Counter()
+    prev = lo
+    for t, delta in sorted(changes.items()):
+        distribution[levels['groups']] += t - prev
+        levels.update(delta)
+        points[t] = dict(levels)
+        prev = t
+    peak_at = max(points, key=lambda x: points[x]['groups'])
+    peak = points[peak_at]['groups']
+    return points, {
+        'peak': peak, 'peak_at': _iso(peak_at) if peak else None,
+        'concurrency_seconds': {str(k): round(v, 3) for k, v in distribution.items() if v},
+    }
+
+
+def _associate(turns, children, data):
+    """Child linkage is session-level. Assign by start time once per root."""
+    starts = [turn.start for turn in turns]
+    for key in children:
+        if key not in data:
+            continue
+        for child in data[key][0]:
+            pos = bisect_right(starts, child.start) - 1
+            if pos >= 0:
+                turns[pos].children.append((key, child))
+
+
+def _markers(meta, data, roots, selected, lo, hi, points):
+    by_user = defaultdict(list)
+    for k in roots:
+        if meta[k]['origin'] in ('automated', 'harness'):
+            continue
+        for t, mid, kind in data[k][1]:
+            if lo <= t < hi:
+                by_user[meta[k]['user_id']].append((t, k, mid, kind))
+    times = list(points)
+    interventions = []
+    selected_people = {meta[k]['user_id'] for k in selected}
+    for user, sequence in by_user.items():
+        if user not in selected_people:
+            continue
+        sequence.sort(key=lambda x: (x[0], x[2] or 0))
+        prev = None
+        for t, k, mid, kind in sequence:
+            marker = dict(time=_iso(t), external=k not in selected)
+            if k in selected:
+                marker.update(session_id=k[0], project_id=k[1], message_id=mid,
+                              active_groups=points[times[bisect_right(times, t)-1]]['groups'],
+                              kind=kind, previous_sec=round(t-prev[0], 3) if prev else None,
+                              session_switch=bool(prev and k != prev[1]),
+                              project_switch=bool(prev and k[1] != prev[1][1]))
+            interventions.append(marker)
+            prev = (t, k)
+    return sorted(interventions, key=lambda m: m['time']), by_user
+
+
+def get_activity_day(conn, date_str, *, tz='UTC', project_id=None, user_id=None,
+                     host_id=None, client_source=None):
+    """Return a local-day view. No migration or writes on the read path."""
+    lo, hi = _bounds(date_str, tz)
+    bundle = get_day_bundle(conn, date_str, project_id, user_id, host_id, client_source,
+                            utc_bounds=(_iso(lo)[:19], _iso(hi)[:19]))
+    meta, families, data = _read_sessions(conn, lo, hi, user_id)
+    rows = {(r['session_id'], r['project_id']): r for r in bundle['rows']}
+    for row in rows.values():
+        row.update(segments=[], title=row['summary'] or row['display'] or row['session_id'],
+                   span_start=row['start'], span_end=row['end'])
+    selected = {k for k in families
+                if (project_id is None or k[1] == project_id)
+                and (host_id is None or meta[k]['host_id'] == host_id)
+                and (not client_source or meta[k]['source'] == client_source)}
+    tracks = {name: [] for name in ('groups', 'subagents', 'blocked', 'open')}
+    coverage = dict(recorded=0, estimated=0, unknown=0)
+    samples, completions, interruptions = [], 0, 0
+    pending = []
+
+    for k in selected:
+        _associate(data[k][0], families[k], data)
+
+    for k in sorted(selected.union(rows)):
+        if k not in data:
+            continue
+        root = k in selected
+        info = meta[k]
+        if k in rows and root:
+            rows[k]['is_subagent'] = False
+        work, blocked = [], []
+        for turn in data[k][0]:
+            start, end = turn.start, turn.end
+            children = [(key, child) for key, child in turn.children if child.end is not None]
+            last_child = max((child.end for _, child in children), default=start)
+            completion = max(end, last_child) if end is not None else None
+            carry_return = (turn.response is not None and turn.following is not None
+                            and lo < turn.following < hi and not turn.aborted)
+            if start >= hi or ((completion or start) < lo and not carry_return):
+                continue
+            execution = _union(turn.execution + [iv for _, ch in children for iv in ch.execution])
+            confidence = ('unknown' if end is None else 'recorded'
+                          if turn.recorded and last_child <= end else 'estimated')
+            if root and completion is not None and lo <= completion < hi:
+                if turn.aborted:
+                    interruptions += 1
+                else:
+                    completions += 1
+            if root and ((completion or start) > lo or start == lo):
+                coverage[confidence] += 1
+                if (end is not None and lo <= start and turn.human
+                        and info['origin'] not in ('automated', 'harness')):
+                    samples.append((_duration(execution), 1 + sum(
+                        start < t < end and kind != 'interrupt'
+                        for t, _, kind in data[k][1])))
+            # A delayed return remains visible only within the session's active
+            # day. No following request means no invented waiting interval.
+            spans = [(a, b, 'execution') for a, b in execution]
+            spans.extend((a, b, 'blocked') for a, b in turn.waits)
+            if turn.response is not None and turn.following is not None and not turn.aborted:
+                spans.append((turn.response, turn.following, 'return'))
+            if not spans:
+                spans.append((start, start, 'unknown' if end is None else 'execution'))
+            follow = turn.following
+            terminal = None if end is None else 'interrupted' if turn.aborted else 'completed'
+            details = dict(confidence=confidence, message_id=turn.message_id, terminal_kind=terminal,
+                           turn_start=_iso(start), response=_iso(turn.response),
+                           completion=_iso(completion),
+                           lead_sec=round(completion-start, 3) if completion else None,
+                           response_sec=round(turn.response-start, 3) if turn.response else None,
+                           return_sec=round(follow-turn.response, 3)
+                           if follow and turn.response and follow >= turn.response and not turn.aborted else None,
+                           cycle_sec=round(follow-start, 3) if follow else None,
+                           autonomy_sec=_duration(execution) if end is not None else None,
+                           subagents=len({key for key, _ in children}))
+            for a, b, state in spans:
+                if b < lo or a >= hi or b < a or b == lo and a < lo:
+                    continue
+                a, b = max(a, lo), min(b, hi)
+                if state == 'execution':
+                    work.append((a, b))
+                elif state == 'blocked':
+                    blocked.append((a, b))
+                if k not in rows:
+                    rows[k] = dict(session_id=k[0], project_id=k[1], project_name=info['project_name'],
+                                   parent_session_id=info['parent_session_id'], source=info['source'],
+                                   is_subagent=not root, summary=info['summary'], display=info['display'],
+                                   title=info['summary'] or info['display'] or k[0],
+                                   start=_iso(a), end=_iso(b), msg_count=0, user_msgs=0, assistant_msgs=0,
+                                   duration_min=0, segments=[])
+                    bundle['rows'].append(rows[k])
+                row = rows[k]
+                row['start'] = _iso(min(_seconds(row['start']), a))
+                row['end'] = _iso(max(_seconds(row['end']), b))
+                row['duration_min'] = (_seconds(row['end']) - _seconds(row['start'])) / 60
+                segment = dict(details, state=state, start=_iso(a), end=_iso(b))
+                row['segments'].append(segment)
+                pending.append((k, a, b, segment))
+        tracks['groups' if root else 'subagents'].extend(_union(work))
+        if root:
+            tracks['blocked'].extend(_union(blocked))
+            if k in rows:
+                tracks['open'].append((_seconds(rows[k].get('span_start', rows[k]['start'])),
+                                       _seconds(rows[k].get('span_end', rows[k]['end']))))
+
+    points, metrics = _curve(lo, hi, tracks)
+    times = list(points)
+    interventions, sequences = _markers(meta, data, families, selected, lo, hi, points)
+    without_other_input = []
+    with_other_input = []
+    for k, a, b, segment in pending:
+        others = [key for t, key, _, _ in sequences[meta[k]['user_id']] if a < t < b and key != k]
+        window = times[bisect_right(times, a)-1:bisect_left(times, b)]
+        segment.update(other_inputs=len(others), other_projects=len({key[1] for key in others} - {k[1]}),
+                       peak=max((points[t]['groups'] for t in window), default=0))
+        if k in selected and segment['state'] == 'execution':
+            (with_other_input if others else without_other_input).append((a, b))
+    inputs = [p for p in interventions if not p['external']]
+    bundle['meta'].update(total_sessions=len(rows),
+                          total_projects=len({r['project_id'] for r in rows.values()}),
+                          subagent_sessions=sum(bool(r['is_subagent']) for r in rows.values()))
+    wall = _duration(tracks['groups'])
+    total = round(sum(b-a for a, b in tracks['groups']), 3)
+    metrics.update(human_inputs=len(inputs), autonomy_inputs=sum(n for _, n in samples),
+                   execution_with_other_input_sec=_duration(with_other_input),
+                   execution_without_other_input_sec=_duration(_without(without_other_input, with_other_input)),
+                   autonomy_sec=round(sum(x for x, _ in samples)/sum(n for _, n in samples), 3)
+                   if samples else None,
+                   agent_work_sec=total, agent_wallclock_sec=wall,
+                   parallelism=round(total/wall, 3) if wall else None,
+                   session_switches=sum(p['session_switch'] for p in inputs),
+                   project_switches=sum(p['project_switch'] for p in inputs),
+                   interruptions=interruptions, completions=completions,
+                   subagent_work_sec=round(sum(b-a for a, b in tracks['subagents']), 3))
+    bundle['analysis'] = dict(version=1, tz=tz, start=_iso(lo), end=_iso(hi),
+                              coverage=coverage, metrics=metrics, interventions=interventions,
+                              concurrency=[dict(t=_iso(t), **v) for t, v in points.items()])
+    return bundle

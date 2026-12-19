@@ -1,0 +1,195 @@
+"""LAV-116. Event and transcript reconstruction, without touching the user's DB."""
+import json
+from datetime import datetime, timedelta, UTC
+from pathlib import Path
+import unittest
+
+from lav.parsers.jsonl import init_db
+from lav.time_intelligence import get_activity_day
+
+
+DAY = '2026-12-18'
+
+
+def stamp(minute):
+    t = datetime.fromisoformat(DAY).replace(tzinfo=UTC) + timedelta(minutes=minute)
+    return t.isoformat(timespec='milliseconds').replace('+00:00', 'Z')
+
+
+class Activity(unittest.TestCase):
+    def setUp(self):
+        self.db = init_db(Path(':memory:'))
+        self.addCleanup(self.db.close)
+        self.db.executescript("""
+            INSERT INTO projects(id,name,first_seen,last_seen) VALUES
+                (1,'Atlas','2026','2026'),(2,'Private','2026','2026');
+        """)
+
+    def session(self, sid, project=1, user=1, parent=None, host=1):
+        self.db.execute("""INSERT INTO interactions
+            (session_id,project_id,user_id,host_id,timestamp,parent_session_id,summary)
+            VALUES(?,?,?,?,?,?,?)""", (sid, project, user, host, stamp(0), parent, sid))
+
+    def msg(self, sid, minute, role='user', text='hello'):
+        self.db.execute("""INSERT INTO messages
+            (session_id,project_id,user_id,host_id,timestamp,type,content,uuid)
+            SELECT session_id,project_id,user_id,host_id,?,?,?,? FROM interactions WHERE session_id=?""",
+                        (stamp(minute), role, text, f'{sid}-{minute}', sid))
+
+    def event(self, sid, minute, kind, turn='turn', ref=None):
+        self.db.execute("""INSERT INTO session_events
+            (session_id,project_id,user_id,host_id,timestamp,event_type,event_key,turn_id,message_uuid)
+            SELECT session_id,project_id,user_id,host_id,?,?,?,?,? FROM interactions WHERE session_id=?""",
+                        (stamp(minute), kind, kind+':'+(ref or turn), turn, f'{sid}-{minute}', sid))
+
+    def run_turn(self, sid, start, end, recorded=False):
+        self.msg(sid, start)
+        self.msg(sid, end, 'assistant')
+        if recorded:
+            self.event(sid, start, 'human')
+            self.event(sid, start, 'turn_start')
+            self.event(sid, end, 'response')
+
+    def day(self, **kw):
+        return get_activity_day(self.db, DAY, **kw)
+
+    def test_overlap_and_external_markers(self):
+        self.session('A')
+        self.session('secret', project=2, host=2)
+        self.run_turn('A', 540, 550)
+        self.run_turn('secret', 545, 555)
+        m = self.day()['analysis']['metrics']
+        self.assertEqual((m['agent_work_sec'], m['agent_wallclock_sec'], m['peak']), (1200, 900, 2))
+        self.assertEqual(m['concurrency_seconds']['2'], 300)
+        self.assertEqual(m['execution_with_other_input_sec'], 600)
+        self.assertEqual(m['execution_without_other_input_sec'], 300)
+        self.assertEqual((m['human_inputs'], m['autonomy_sec'], m['project_switches']), (2, 600, 1))
+        for opts in ({'project_id': 1}, {'host_id': 1}):
+            day = self.day(**opts)
+            self.assertNotIn('secret', json.dumps(day))
+            self.assertNotIn('Private', json.dumps(day))
+            self.assertEqual(day['analysis']['metrics']['agent_work_sec'], 600)
+            self.assertEqual(day['rows'][0]['segments'][0]['other_inputs'], 1)
+            marker = day['analysis']['interventions'][1]
+            self.assertTrue(marker['external'])
+            self.assertFalse({'project_id', 'session_id', 'message_id', 'user_id'} & marker.keys())
+
+    def test_nested_children_continue_after_response(self):
+        self.session('root')
+        self.session('child', parent='root')
+        self.session('nested', project=2, parent='child')
+        self.run_turn('root', 540, 550, True)
+        self.run_turn('child', 541, 549)
+        self.run_turn('nested', 543, 555)
+        self.msg('root', 560)
+        day = self.day()
+        metrics = day['analysis']['metrics']
+        self.assertEqual((metrics['peak'], metrics['agent_work_sec'], metrics['human_inputs']), (1, 900, 2))
+        self.assertEqual(metrics['subagent_work_sec'], 1200)
+        s = day['rows'][0]['segments'][0]
+        self.assertEqual((s['subagents'], s['response_sec'], s['lead_sec']), (2, 600, 900))
+        self.assertEqual((s['return_sec'], s['cycle_sec']), (600, 1200))
+        self.assertEqual(s['confidence'], 'estimated')
+        self.assertEqual(self.day(project_id=1)['analysis']['metrics']['agent_work_sec'], 900)
+
+    def test_wait_and_abort(self):
+        self.session('A')
+        self.run_turn('A', 540, 550, True)
+        self.event('A', 543, 'wait_start')
+        self.event('A', 546, 'wait_end')
+        self.event('A', 550, 'turn_start', 'next')
+        self.event('A', 551, 'abort', 'next')
+        day = self.day()
+        self.assertEqual(day['analysis']['coverage']['recorded'], 2)
+        m = day['analysis']['metrics']
+        self.assertEqual((m['agent_wallclock_sec'], m['interruptions'], m['peak']), (480, 1, 1))
+        self.assertTrue(any(p['blocked'] == 1 for p in day['analysis']['concurrency']))
+        self.assertIn('approval', [i['kind'] for i in day['analysis']['interventions']])
+
+    def test_legacy_partial_turn_and_injections(self):
+        self.db.execute('DROP TABLE session_events')
+        self.session('A')
+        self.msg('A', 539, text='<environment_context>metadata</environment_context>')
+        self.msg('A', 540)
+        self.msg('A', 541, 'assistant', 'progress')
+        self.msg('A', 542, 'assistant', '[{"type":"tool_use","id":"a"}]')
+        self.msg('A', 543, text='[{"type":"tool_result","content":"test"}]')
+        self.msg('A', 544, 'assistant', 'done')
+        self.msg('A', 547)
+        self.msg('A', 548, 'assistant', '[{"type":"thinking"}]')
+        day = self.day()
+        self.assertEqual(day['analysis']['coverage'], dict(estimated=1, recorded=0, unknown=1))
+        self.assertEqual(day['analysis']['metrics']['human_inputs'], 2)
+        self.assertEqual(day['analysis']['metrics']['agent_work_sec'], 240)
+        self.assertIsNone(day['rows'][0]['segments'][-1]['return_sec'])
+
+    def test_midnight_and_dst(self):
+        self.session('A')
+        self.run_turn('A', -65, -55)
+        self.assertEqual(self.day(tz='Europe/Rome')['analysis']['metrics']['agent_work_sec'], 300)
+        prev = get_activity_day(self.db, '2026-12-17', tz='Europe/Rome')
+        self.assertEqual(prev['analysis']['metrics']['agent_wallclock_sec'], 300)
+        self.assertEqual(prev['rows'][0]['segments'][0]['lead_sec'], 600)
+        for day, hours in [('2026-03-29', 23), ('2026-10-25', 25)]:
+            view = get_activity_day(self.db, day, tz='Europe/Rome')['analysis']
+            self.assertEqual(view['metrics']['concurrency_seconds']['0'], hours*3600)
+            self.assertIsNone(view['metrics']['parallelism'])
+
+    def test_no_switch_between_people_and_touching_runs(self):
+        self.session('A')
+        self.session('B', user=2)
+        self.run_turn('A', 540, 550)
+        self.run_turn('B', 550, 560)
+        m = self.day()['analysis']['metrics']
+        self.assertEqual((m['peak'], m['parallelism'], m['session_switches']), (1, 1, 0))
+
+    def test_background_response_does_not_extend_completed_turn(self):
+        self.session('A')
+        self.run_turn('A', 540, 542, True)
+        self.event('A', 990, 'response', ref='async')
+        self.assertEqual(self.day()['analysis']['metrics']['agent_work_sec'], 120)
+
+    def test_explicit_context_and_automation(self):
+        self.session('A')
+        self.msg('A', 510, text='injected by the system')
+        self.event('A', 510, 'context', turn=None, ref='context')
+        self.run_turn('A', 520, 525, True)
+        self.session('bot')
+        self.db.execute("""INSERT INTO session_sources(session_id,project_id,source,entrypoint)
+                           VALUES('bot',1,'claude_code','sdk-cli')""")
+        self.run_turn('bot', 522, 527, True)
+        analysis = self.day()['analysis']
+        self.assertEqual(analysis['metrics']['human_inputs'], 1)
+        self.assertEqual(analysis['metrics']['autonomy_sec'], 300)
+        self.assertEqual(analysis['metrics']['peak'], 2)
+
+    def test_open_task_progress_is_not_a_terminal_answer(self):
+        self.session('A')
+        self.msg('A', 510)
+        self.event('A', 510, 'turn_start')
+        self.msg('A', 511, 'assistant', 'I will now check')
+        analysis = self.day()['analysis']
+        self.assertEqual(analysis['coverage']['unknown'], 1)
+        self.assertEqual(analysis['metrics']['agent_wallclock_sec'], 0)
+        self.assertIsNone(analysis['metrics']['autonomy_sec'])
+
+    def test_multi_day_recorded_turn_without_messages_inside_window(self):
+        self.session('A')
+        self.run_turn('A', -5, 1445, True)
+        analysis = self.day()['analysis']
+        self.assertEqual(analysis['metrics']['agent_wallclock_sec'], 86400)
+        self.assertEqual(analysis['metrics']['human_inputs'], 0)
+        self.assertEqual(analysis['metrics']['completions'], 0)
+
+    def test_return_has_its_own_cross_session_context(self):
+        self.session('A')
+        self.run_turn('A', 540, 550)
+        self.msg('A', 580)
+        self.session('B', project=2)
+        self.run_turn('B', 560, 570)
+        segments = self.day(project_id=1)['rows'][0]['segments']
+        self.assertEqual([(s['state'], s['other_inputs']) for s in segments],
+                         [('execution', 0), ('return', 1), ('unknown', 0)])
+
+if __name__ == '__main__':
+    unittest.main()

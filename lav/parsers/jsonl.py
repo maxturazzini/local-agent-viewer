@@ -51,7 +51,7 @@ from lav.config import (
 )
 # LAV-78: tool-call outcomes. tool_outcomes imports lav.config only (it pulls the
 # three bash helpers back out of THIS module lazily), so this direction is safe.
-from lav import tool_outcomes
+from lav import session_events, tool_outcomes
 
 # ===========================================================================
 # SCHEMA - Unified multi-project, multi-user, multi-host
@@ -887,7 +887,7 @@ def init_db(db_path: Path = UNIFIED_DB_PATH) -> sqlite3.Connection:
     db_path.parent.mkdir(parents=True, exist_ok=True)
     conn = sqlite3.connect(str(db_path))
     conn.executescript(PRAGMAS)
-    conn.executescript(SCHEMA)
+    conn.executescript(SCHEMA + session_events.SCHEMA)
     conn.commit()
     # Seed default model pricing
     from lav.pricing import (apply_long_context_tiers, ensure_pricing_overlap_guard,
@@ -3634,7 +3634,7 @@ def purge_meta_children(conn: sqlite3.Connection, project_id: int) -> int:
         return 0
     tables = ("messages", "token_usage", "file_operations", "bash_commands",
               "search_operations", "skill_invocations", "subagent_invocations",
-              "mcp_tool_calls", "interaction_metadata", "interactions")
+              "mcp_tool_calls", "session_events", "interaction_metadata", "interactions")
     removed = 0
     for table in tables:
         for i in range(0, len(bad), 500):
@@ -3751,6 +3751,33 @@ def resolve_agent_parents(conn: sqlite3.Connection, project_id: int):
 # MAIN PARSE FUNCTIONS
 # ===========================================================================
 
+def _event_scan_position(conn, path, host_id):
+    """Number of parsed records already read from this append-only transcript."""
+    value = get_parse_state(conn, "session_events_scan", source=str(path), host_id=host_id)
+    return int(value) if value is not None else None
+
+
+def _event_in_scan_window(timestamp, floor, ordinal, previous_position, bounded):
+    # A new marker can arrive after another session moved the project watermark.
+    # An explicit --since still starts on the requested date.
+    return (floor is None or timestamp >= floor
+            or (not bounded and previous_position is not None and ordinal >= previous_position))
+
+
+def _record_session_event(conn, identity, event, project_name, cwd="", git_branch="",
+                          parent_session_id=None, agent_id=None, workflow_id=""):
+    """Keep lifecycle-only sessions visible to the normal export and day queries."""
+    if not session_events.insert_event(conn, identity, event):
+        return False
+    return bool(conn.execute("""
+        INSERT OR IGNORE INTO interactions
+        (session_id, project_id, user_id, host_id, timestamp, project, cwd, git_branch,
+         parent_session_id, agent_id, workflow_id)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    """, (*identity, event["timestamp"], project_name, cwd, git_branch,
+          parent_session_id, agent_id, workflow_id)).rowcount)
+
+
 def parse_project(project_dir: Path, conn: sqlite3.Connection, full_reparse: bool = False,
                   since: Optional[tuple] = None) -> dict:
     """Parse all interactions for a single Claude Code project into the unified DB.
@@ -3843,7 +3870,7 @@ def parse_project(project_dir: Path, conn: sqlite3.Connection, full_reparse: boo
                 present_sids.add(f.stem)
         wipe_tables = ("messages", "token_usage", "file_operations", "bash_commands",
                        "search_operations", "skill_invocations", "subagent_invocations",
-                       "mcp_tool_calls")
+                       "mcp_tool_calls", "session_events")
         sids = sorted(present_sids)
         wiped = []
         for table in wipe_tables:
@@ -3960,7 +3987,23 @@ def parse_project(project_dir: Path, conn: sqlite3.Connection, full_reparse: boo
 
         file_session_id = jsonl_file.stem if not is_agent_file else None
 
-        for message in parse_jsonl_file(jsonl_file):
+        observed_events = {}
+        event_since = since_z or session_events.event_timestamp(last_ts)
+        event_position = _event_scan_position(conn, jsonl_file, host_id)
+        event_count = 0
+        event_metadata = {}
+
+        def _record_claude_event(sid, event):
+            identity = (sid, project_id, user_id, host_id)
+            cwd, branch, version, entrypoint = event_metadata[sid]
+            parent, agent, workflow = session_agent_info.get(sid, (None, None, ""))
+            if _record_session_event(conn, identity, event, project_name, cwd, branch,
+                                     parent, agent, workflow):
+                upsert_session_source(conn, sid, project_id, SOURCE_CLAUDE_CODE,
+                                      client_version=version, entrypoint=entrypoint)
+
+        for ordinal, message in enumerate(parse_jsonl_file(jsonl_file)):
+            event_count = ordinal + 1
             msg_type = message.get("type", "")
             msg_timestamp = message.get("timestamp", "")
 
@@ -3983,6 +4026,22 @@ def parse_project(project_dir: Path, conn: sqlite3.Connection, full_reparse: boo
                 if agent_id and sid_for_agent:
                     session_agent_info[sid_for_agent] = (raw_sid or parent_from_path,
                                                          agent_id, workflow_from_path)
+
+            sid = message.get("sessionId") or file_session_id
+            event_ts = session_events.event_timestamp(msg_timestamp)
+            if sid and event_ts:
+                tracker = observed_events.get(sid)
+                if tracker is None:
+                    tracker = observed_events[sid] = session_events.ClaudeEvents()
+                    event_metadata[sid] = (
+                        message.get("cwd") or "", message.get("gitBranch") or "",
+                        str(message.get("version") or ""), str(message.get("entrypoint") or ""),
+                    )
+                for event_row in tracker.observe(message, event_ts, strip_system_tags, ordinal):
+                    if event_row and _event_in_scan_window(
+                        event_ts, event_since, ordinal, event_position, since is not None,
+                    ):
+                        _record_claude_event(sid, event_row)
 
             if msg_type in ("summary", "ai-title", "custom-title"):
                 if msg_type == "custom-title":
@@ -4041,6 +4100,15 @@ def parse_project(project_dir: Path, conn: sqlite3.Connection, full_reparse: boo
                 tool_calls_processed += 1
 
             process_token_usage(message, conn, project_id, user_id, host_id)
+
+        for sid, tracker in observed_events.items():
+            for _, response, ordinal in tracker.responses.values():
+                if _event_in_scan_window(
+                    response["timestamp"], event_since, ordinal, event_position, since is not None,
+                ):
+                    _record_claude_event(sid, response)
+        set_parse_state(conn, "session_events_scan", str(event_count),
+                        source=str(jsonl_file), host_id=host_id)
 
         # LAV-78: the file is fully read — every tool_use it carries now has its
         # row, so the results parked above can be applied. Still-unmatched ones
@@ -4208,7 +4276,7 @@ def parse_codex_sessions(
     # 'codex:' prefix, so scoping by session_id+host_id can't touch other sources).
     _CODEX_WIPE_TABLES = (
         "messages", "token_usage", "file_operations", "subagent_invocations",
-        "bash_commands", "search_operations", "mcp_tool_calls",
+        "bash_commands", "search_operations", "mcp_tool_calls", "session_events",
     )
 
     def _watermark_for(pid: int) -> Optional[datetime]:
@@ -4261,9 +4329,14 @@ def parse_codex_sessions(
         # LAV-109: turn_id -> {"settled", "families" seen in items, "pending" program calls}
         turns: dict = {}
         current_turn = ""
+        lifecycle = session_events.CodexEvents()
+        human_context = {}
         session_dirs: dict = {}    # session_id -> (cwd, git_branch), update_interaction fallback
 
+        event_position = _event_scan_position(conn, jsonl_file, host_id)
+        event_count = 0
         for line_no, event in enumerate(iter_codex_rollout(jsonl_file)):
+            event_count = line_no + 1
             event_type = event.get("type", "")
             in_history = _codex_line_in_history(event, line_no, history_end)
 
@@ -4325,6 +4398,7 @@ def parse_codex_sessions(
                     for state in turns.values():
                         state["settled"] = True
                     current_turn = turn_id
+                    lifecycle.turn_id = turn_id
                     _codex_turn(turns, turn_id)
                 model = payload.get("model", "")
                 if model:
@@ -4383,6 +4457,30 @@ def parse_codex_sessions(
             # Incremental skip: aware UTC comparison against the once-loaded
             # watermark. full_reparse imports everything (wipe handled above).
             watermark = _watermark_for(project_id)
+            if not in_history and event_type in ("response_item", "event_msg"):
+                payload = event.get("payload") or {}
+                event_ts = session_events.event_timestamp(msg_timestamp)
+                if event_ts and isinstance(payload, dict):
+                    uuid = (codex_message_uuid(msg_timestamp, payload)
+                            if event_type == "response_item" and payload.get("type") == "message"
+                            else None)
+                    identity = (session_ctx["session_id"], project_id, user_id, host_id)
+                    event_floor = since_dt if since_dt is not None else watermark
+                    if (payload.get("type") == "user_message"
+                            or (uuid and payload.get("role") == "user")):
+                        human_context[line_no] = (identity, project_name, session_ctx["cwd"],
+                                                  session_ctx["git_branch"], parent_session_id, agent_id)
+                    for observed in lifecycle.observe(
+                        event_type, payload, event_ts, current_turn, strip_system_tags, line_no, uuid,
+                    ):
+                        if observed and _event_in_scan_window(
+                            event_dt, event_floor, line_no, event_position, since_dt is not None,
+                        ):
+                            _record_session_event(
+                                conn, identity, observed, project_name, session_ctx["cwd"],
+                                session_ctx["git_branch"], parent_session_id, agent_id,
+                            )
+
             if not full_reparse and watermark is not None and event_dt <= watermark:
                 # LAV-109: what an earlier run already decided for this line's turn.
                 _codex_note_decided(turns, event, current_turn)
@@ -4568,6 +4666,15 @@ def parse_codex_sessions(
                     tool_calls_processed += 1
                     sessions_updated.add(row["sid"])
 
+        for human, ordinal in lifecycle.human_events():
+            identity, *context = human_context[ordinal]
+            floor = since_dt if since_dt is not None else _watermark_for(identity[1])
+            if _event_in_scan_window(
+                _parse_codex_event_ts(human["timestamp"]), floor, ordinal, event_position,
+                since_dt is not None,
+            ):
+                _record_session_event(conn, identity, human, *context)
+
         # LAV-109: the program calls of each settled turn, for the families its items
         # did not cover. A turn still running holds the watermark back instead.
         if turns:
@@ -4599,6 +4706,9 @@ def parse_codex_sessions(
 
         # Update interactions for this file
         if project_id is not None:
+            if event_count != event_position:
+                set_parse_state(conn, "session_events_scan", str(event_count),
+                                source=str(jsonl_file), host_id=host_id)
             project_name_by_id.setdefault(project_id, project_name)  # LAV-79: refusal label
             for sid in sessions_updated:
                 if sid:
@@ -4806,7 +4916,21 @@ def parse_cowork_sessions(
         seen_tool_use_ids = set()
         pending_tool_results = {}
 
-        for event in parse_jsonl_file(audit_path):
+        trackers = {}
+        event_context = {}
+        event_position = _event_scan_position(conn, audit_path, host_id)
+        event_count = 0
+
+        def _record_cowork_event(sid, event_row, ordinal):
+            identity, floor = event_context[sid]
+            if _event_in_scan_window(
+                event_row["timestamp"], floor, ordinal, event_position, since_z is not None,
+            ):
+                if _record_session_event(conn, identity, event_row, file_project):
+                    upsert_session_source(conn, sid, identity[1], SOURCE_COWORK_DESKTOP)
+
+        for ordinal, event in enumerate(parse_jsonl_file(audit_path)):
+            event_count = ordinal + 1
             msg_type = event.get("type", "")
             audit_ts = event.get("_audit_timestamp") or ""
             if not audit_ts:
@@ -4825,9 +4949,8 @@ def parse_cowork_sessions(
             # so we relabel every event to the folder-uuid master and drop the shell's
             # duplicate turns (they are re-logged inside the agent session). When there is
             # no inner session (shell-only file) we keep events under their own id.
+            shell_row = has_inner and sid_orig == master_sid
             if master_sid is not None and has_inner:
-                if sid_orig == master_sid:
-                    continue  # shell duplicate — the inner agent session carries this turn
                 sid = master_sid
             else:
                 sid = sid_orig
@@ -4850,6 +4973,19 @@ def parse_cowork_sessions(
             # --since. max_audit_ts above is accumulated BEFORE this gate, from every
             # event on disk, so the value written back is unaffected by --since.
             last_ts = _cowork_gate(project_id)
+            event_ts = session_events.event_timestamp(audit_ts)
+            if event_ts and (not shell_row or msg_type == "user"):
+                tracker = trackers.get(sid)
+                if tracker is None:
+                    tracker = trackers[sid] = session_events.CoworkEvents(master_sid if has_inner else None)
+                    event_context[sid] = ((sid, project_id, user_id, host_id), since_z or last_ts)
+                for observed, evidence_line in tracker.observe(
+                    event, sid_orig, event_ts, ordinal, strip_system_tags,
+                ):
+                    _record_cowork_event(sid, observed, evidence_line)
+
+            if shell_row:
+                continue  # The execution session carries the transcript's copy.
             if last_ts and audit_ts <= last_ts:
                 continue
 
@@ -4905,6 +5041,13 @@ def parse_cowork_sessions(
             # Update the merged conversation row; title it with the human's opening prompt.
             update_interaction(sid, project_name, conn, project_id, user_id, host_id,
                                summary=merged_summary, parent_session_id=parent_sid)
+
+        for sid, tracker in trackers.items():
+            for observed, evidence_line in tracker.remaining_waits():
+                _record_cowork_event(sid, observed, evidence_line)
+        if trackers and event_count != event_position:
+            set_parse_state(conn, "session_events_scan", str(event_count),
+                            source=str(audit_path), host_id=host_id)
 
         # LAV-78: audit file fully read — apply the results that arrived before
         # their tool_use (see parse_project for the full rationale).
@@ -5232,7 +5375,8 @@ def ingest_remote_sessions(conn: sqlite3.Connection, sessions: list,
     """
     stats = {"sessions": 0, "messages": 0, "token_usage": 0,
              "file_operations": 0, "bash_commands": 0, "search_operations": 0,
-             "skill_invocations": 0, "subagent_invocations": 0, "mcp_tool_calls": 0}
+             "skill_invocations": 0, "subagent_invocations": 0, "mcp_tool_calls": 0,
+             "session_events": 0}
 
     if not sessions:
         return stats
@@ -5335,6 +5479,10 @@ def ingest_remote_sessions(conn: sqlite3.Connection, sessions: list,
             raise
         except sqlite3.Error:
             pass
+
+        for event in session_data.get("session_events") or []:
+            stats["session_events"] += session_events.insert_event(
+                conn, (session_id, project_id, r_user_id, r_host_id), event)
 
         # Insert child records (all use INSERT OR IGNORE where UNIQUE exists)
         for msg in session_data.get("messages", []):

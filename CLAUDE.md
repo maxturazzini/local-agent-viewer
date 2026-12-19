@@ -163,7 +163,9 @@ FastMCP server with 9 tools (8 original + `manage_pricing`). Read tools use `LAV
 
 ### Frontend (`lav/static/`)
 
-Vanilla HTML/JS/CSS + Chart.js CDN. Three pages: dashboard (6 sub-tabs), interactions list, tags. Filters auto-disable when only one value exists.
+Vanilla HTML/JS/CSS + Chart.js CDN. Three pages: dashboard, interactions list, tags. Filters auto-disable when only one value exists.
+
+**LAV-116 Day View** uses `day-view.js` and `day-view.css`. Browser requests opt into `analysis=activity` and send their IANA timezone. Keep the UTC shape for legacy callers. `lav/time_intelligence.py` reconstructs groups before local clipping. `lav/session_events.py` preserves lifecycle and context evidence through parsing, backfill, sync and reconciliation. The shared engine must also read pre-migration DBs. See [timing model](docs/DATA_MODEL.md#8-day-view-timing-lav-116).
 
 ### Environment & config
 

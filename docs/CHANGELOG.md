@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+LAV-116: Day View 2.0 tracks human interventions and overlapping agent work.
+- Explore Activity, Waiting, Parallelism and the classic end-to-end timeline. Zoom the linked charts, expand subagents, inspect off-filter markers and jump to a message in Interactions.
+- Five indicators summarize human input, autonomy per input, agent wall-clock time, parallelism and session switching. Coverage separates recorded, estimated and unresolved turns.
+- The opt-in daily API and CLI accept IANA time zones. Legacy calls keep UTC behavior. Lifecycle evidence travels through incremental sync, backfill and reconciliation.
+
 LAV-115: Filter Interactions by cost, sort all columns and exclude full-text matches.
 - Grouped and Flat now use the same height and colors as the other filter buttons. The selected mode is exposed to assistive technology.
 - Dashboard, Interactions and Tags share the Dashboard date menu. Rolling ranges include today exactly once. Calendar date selection avoids shifting the first of the month into the previous month when converting to UTC.

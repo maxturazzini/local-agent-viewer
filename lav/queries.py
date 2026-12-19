@@ -2519,7 +2519,7 @@ def get_interaction_detail(conn, session_id, project_id=None):
     interaction['children'] = get_interaction_children(conn, session_id, pid)
 
     messages = run_query(conn, """
-        SELECT uuid, type, content, timestamp, tokens_in, tokens_out, model
+        SELECT id, uuid, type, content, timestamp, tokens_in, tokens_out, model
         FROM messages
         WHERE session_id = ? AND project_id = ?
         ORDER BY timestamp ASC
@@ -3646,6 +3646,7 @@ EXPORT_CHILD_TABLES = (
     "skill_invocations",
     "subagent_invocations",
     "mcp_tool_calls",
+    "session_events",
 )
 
 _EXPORT_INTERACTION_SQL = """
@@ -3705,18 +3706,54 @@ def session_projects(conn, session_ids) -> dict:
     return found
 
 
+def _export_tables(conn):
+    # Reconciliation can open a pre-migration snapshot in read-only mode.
+    has_events = conn.execute(
+        "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'session_events'"
+    ).fetchone()
+    return EXPORT_CHILD_TABLES if has_events else EXPORT_CHILD_TABLES[:-1]
+
+
+def _recent_export_activity(conn, since):
+    """Use timestamp indexes to find changed sessions before joining the metadata."""
+    recent = ["SELECT session_id, project_id, timestamp FROM messages WHERE timestamp > ?"]
+    params = [since]
+    empty = [
+        "NOT EXISTS (SELECT 1 FROM messages m WHERE m.session_id = c.session_id "
+        "AND m.project_id = c.project_id AND m.timestamp IS NOT NULL)"
+    ]
+    if "session_events" in _export_tables(conn):
+        recent.append("SELECT session_id, project_id, timestamp FROM session_events WHERE timestamp > ?")
+        params.append(since)
+        empty.append(
+            "NOT EXISTS (SELECT 1 FROM session_events e WHERE e.session_id = c.session_id "
+            "AND e.project_id = c.project_id)"
+        )
+    recent.append(
+        "SELECT c.session_id, c.project_id, c.timestamp FROM interactions c "
+        f"WHERE c.timestamp > ? AND {' AND '.join(empty)}"
+    )
+    params.append(since)
+    union = "\nUNION ALL\n".join(recent)
+    return f"""
+        WITH recent AS ({union}),
+        activity AS (
+            SELECT session_id, project_id, MAX(timestamp) AS last_ts
+            FROM recent GROUP BY session_id, project_id
+        )
+    """, params
+
+
 def session_manifest(conn, since=None, until=None, keys=None) -> list:
     """Per-session row counts, to compare two nodes without shipping the rows (LAV-98).
 
     Sessions come from `keys` ((session_id, project_name) pairs) when given, otherwise
-    from last activity > `since` (no `since`: all of them). The rule is the one in
-    export_sessions(), COALESCE(MAX(messages.timestamp), c.timestamp) > since, written
-    so it can use idx_msg_timestamp: a session has a last message newer than `since`
-    exactly when it has ANY message newer than `since`. MAX over the whole table has to
-    read each row past its content and takes 20 s on a 10 GB DB; this takes under 1 s.
+    from last activity > `since` (no `since`: all of them). Like export_sessions(),
+    a message or lifecycle event after the cursor qualifies its session. Sessions
+    without either use their interaction timestamp.
 
-    Returns [{session_id, project_name, last_activity, tables: {table: {count, max_ts}}}].
-    `last_activity` always looks at every message. The counts cover the WHOLE session,
+    Returns session identities, last_activity, and table counts with max timestamps.
+    `last_activity` includes messages and lifecycle events. The counts cover the WHOLE session,
     not just the window, and with `until` only rows with timestamp <= until: rows the
     parser is still writing would make every live session look different. A table with
     no such rows is omitted.
@@ -3728,15 +3765,12 @@ def session_manifest(conn, since=None, until=None, keys=None) -> list:
         selected = [r for r in _session_rows_by_id(conn, [key[0] for key in wanted])
                     if (r["session_id"], _export_project_name(r)) in wanted]
     elif since is not None:
+        activity, params = _recent_export_activity(conn, since)
         selected = run_query(conn, f"""
+            {activity}
             {_SESSION_ROW_SQL}
-            WHERE (c.session_id, c.project_id) IN (
-                      SELECT session_id, project_id FROM messages WHERE timestamp > ?)
-               OR (c.timestamp > ? AND NOT EXISTS (
-                      SELECT 1 FROM messages m
-                      WHERE m.session_id = c.session_id AND m.project_id = c.project_id
-                        AND m.timestamp IS NOT NULL))
-        """, [since, since])
+            JOIN activity a ON a.session_id = c.session_id AND a.project_id = c.project_id
+        """, params)
     else:
         selected = run_query(conn, _SESSION_ROW_SQL)
 
@@ -3744,12 +3778,13 @@ def session_manifest(conn, since=None, until=None, keys=None) -> list:
     counted_params = [until, until] if until is not None else []
 
     tables = {}
-    newest_message = {}
+    newest_activity = {}
+    export_tables = _export_tables(conn)
     session_keys = [(r["session_id"], r["project_id"]) for r in selected]
     for chunk in _chunks(session_keys, _SESSION_KEY_CHUNK):
         placeholders = ",".join(["(?,?)" for _ in chunk])
         flat_params = [value for key in chunk for value in key]
-        for table in EXPORT_CHILD_TABLES:
+        for table in export_tables:
             rows = conn.execute(f"""
                 SELECT session_id, project_id, SUM({counted}),
                        MAX(CASE WHEN {counted} THEN timestamp END), MAX(timestamp)
@@ -3761,18 +3796,19 @@ def session_manifest(conn, since=None, until=None, keys=None) -> list:
                 key = (session_id, project_id)
                 if count:
                     tables.setdefault(key, {})[table] = {"count": count, "max_ts": max_ts}
-                if table == "messages":
-                    newest_message[key] = newest
+                if table in ("messages", "session_events") and newest:
+                    newest_activity[key] = max(newest_activity.get(key, ""), newest)
 
     manifest = []
     for row in selected:
         key = (row["session_id"], row["project_id"])
-        newest = newest_message.get(key)
+        newest = newest_activity.get(key)
         manifest.append({
             "session_id": row["session_id"],
             "project_name": _export_project_name(row),
             "last_activity": newest if newest is not None else row["timestamp"],
             "tables": tables.get(key, {}),
+            "session_events_supported": "session_events" in export_tables,
         })
     manifest.sort(key=lambda s: s["last_activity"] or "")
     return manifest
@@ -3811,14 +3847,15 @@ def _assemble_export(conn, interactions: list, since_ts: str = None) -> list:
             grouped.setdefault(key, []).append(r)
         return grouped
 
-    child_maps = {table: batch_load(table) for table in EXPORT_CHILD_TABLES}
+    export_tables = _export_tables(conn)
+    child_maps = {table: batch_load(table) for table in export_tables}
 
     # Assemble sessions
     sessions = []
     for conv in interactions:
         key = (conv["session_id"], conv["project_id"])
         session = {"interaction": conv}
-        for table in EXPORT_CHILD_TABLES:
+        for table in export_tables:
             session[table] = child_maps[table].get(key, [])
         sessions.append(session)
 
@@ -3828,28 +3865,18 @@ def _assemble_export(conn, interactions: list, since_ts: str = None) -> list:
 def export_sessions(conn, since_ts: str, limit: int = 1000) -> list:
     """Export sessions with all related data since a timestamp.
 
-    `since_ts` is compared against per-session activity (max message timestamp,
-    falling back to interaction.timestamp), so long-running "river" sessions
-    keep being exported as new messages append. Child tables are also filtered
-    to `timestamp > since_ts` so a re-exported session only carries the rows
-    that arrived after the collector's last cursor.
-
-    Returns list of session dicts with nested data.
+    `since_ts` is compared against message and lifecycle event timestamps, falling
+    back to the interaction timestamp for sessions with no such rows. The
+    exported child rows are also restricted to the new tail.
     """
-    # Select sessions whose last-activity timestamp is newer than `since_ts`.
-    # `last_activity_ts` is COALESCE(MAX(messages.timestamp), c.timestamp) so
-    # ghost sessions (no messages) still surface once via their interaction ts.
+    activity, params = _recent_export_activity(conn, since_ts)
     interactions = run_query(conn, f"""
+        {activity}
         {_EXPORT_INTERACTION_SQL}
-        LEFT JOIN (
-            SELECT session_id, project_id, MAX(timestamp) AS last_msg_ts
-            FROM messages
-            GROUP BY session_id, project_id
-        ) m ON m.session_id = c.session_id AND m.project_id = c.project_id
-        WHERE COALESCE(m.last_msg_ts, c.timestamp) > ?
-        ORDER BY COALESCE(m.last_msg_ts, c.timestamp) ASC
+        JOIN activity a ON a.session_id = c.session_id AND a.project_id = c.project_id
+        ORDER BY a.last_ts ASC, c.session_id, c.project_id
         LIMIT ?
-    """, [since_ts, limit])
+    """, [*params, limit])
 
     # Child rows restricted to rows newer than `since_ts` so a re-exported river
     # session ships only its new tail.
@@ -3883,7 +3910,7 @@ def get_day_bundle(conn, date_str: str,
                    project_id=None, user_id=None, host_id=None,
                    client_source=None,
                    active_gap_sec: int = 300,
-                   assistant_cap_sec: int = 600) -> dict:
+                   assistant_cap_sec: int = 600, *, utc_bounds=None) -> dict:
     """Day View bundle: per-session Gantt rows + concurrency curve + honest worktime metrics.
 
     For sessions active on `date_str` (UTC date string YYYY-MM-DD), aggregates
@@ -3902,10 +3929,19 @@ def get_day_bundle(conn, date_str: str,
     """
     from datetime import datetime, timedelta
 
-    where_msg, params_msg = build_filters(
-        project_id=project_id, user_id=user_id, host_id=host_id,
-        start=date_str, end=date_str, client=client_source, table_alias='m'
-    )
+    def day_filters(alias):
+        # Opt-in activity view supplies UTC bounds of a local calendar day.
+        where, params = build_filters(
+            project_id=project_id, user_id=user_id, host_id=host_id,
+            start=None if utc_bounds else date_str, end=None if utc_bounds else date_str,
+            client=client_source, table_alias=alias)
+        if utc_bounds:
+            where = _and_clause(where, f"{alias}.timestamp >= ? AND {alias}.timestamp < ? "
+                                       f"AND julianday({alias}.timestamp) IS NOT NULL")
+            params.extend(utc_bounds)
+        return where, params
+
+    where_msg, params_msg = day_filters('m')
     join_ss_msg = _join_session_sources('m')
 
     sessions_raw = run_query(conn, f"""
@@ -3973,7 +4009,11 @@ def get_day_bundle(conn, date_str: str,
     """, params_msg)
 
     def _parse(ts: str):
-        return datetime.fromisoformat(ts.replace("Z", "+00:00"))
+        parsed = datetime.fromisoformat(ts.replace("Z", "+00:00"))
+        if utc_bounds and parsed.tzinfo is None:
+            from datetime import timezone
+            return parsed.replace(tzinfo=timezone.utc)
+        return parsed
 
     by_sess = {}
     for r in msg_rows:
@@ -4082,10 +4122,7 @@ def get_day_bundle(conn, date_str: str,
             peak = cur
             peak_at = t.isoformat()
 
-    where_sa, params_sa = build_filters(
-        project_id=project_id, user_id=user_id, host_id=host_id,
-        start=date_str, end=date_str, client=client_source, table_alias='sa'
-    )
+    where_sa, params_sa = day_filters('sa')
     join_ss_sa = _join_session_sources('sa')
     subagent_count = run_query(conn, f"""
         SELECT COUNT(*) AS n FROM subagent_invocations sa

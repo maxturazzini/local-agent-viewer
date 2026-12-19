@@ -278,7 +278,6 @@ def cmd_show(args):
 
 def cmd_day(args):
     """Day View bundle: per-session Gantt + worktime metrics for a single day."""
-    import re
     if not re.match(r"^\d{4}-\d{2}-\d{2}$", args.date or ""):
         _die("date must be YYYY-MM-DD")
 
@@ -289,18 +288,39 @@ def cmd_day(args):
     from lav.queries import get_day_bundle
 
     try:
-        project_id = _resolve_name_to_id(conn, "projects", "name", args.project) if args.project else None
-        user_id = _resolve_name_to_id(conn, "users", "username", args.user) if args.user else None
-        bundle = get_day_bundle(
-            conn, args.date,
-            project_id=project_id,
-            user_id=user_id,
-            client_source=args.source,
-        )
+        activity = args.analysis == "activity"
+        filters = {"client_source": args.source}
+        for name, table, column in (
+            ("project", "projects", "name"),
+            ("user", "users", "username"),
+            ("host", "hosts", "hostname"),
+        ):
+            value = getattr(args, name)
+            if value is not None:
+                dimension_id = _resolve_name_to_id(conn, table, column, value) if value else None
+                if activity and dimension_id is None:
+                    _die(f"Unknown {name}: {value}")
+                filters[f"{name}_id"] = dimension_id
+        if activity:
+            from lav.time_intelligence import get_activity_day
+
+            try:
+                bundle = get_activity_day(conn, args.date, tz=args.tz, **filters)
+            except (ValueError, OverflowError) as exc:
+                _die(str(exc))
+        else:
+            bundle = get_day_bundle(conn, args.date, **filters)
         if args.format == "brief":
+            def clock(ts):
+                if not activity:
+                    return ts[11:19]
+                from datetime import datetime
+                from zoneinfo import ZoneInfo
+                return datetime.fromisoformat(ts).astimezone(ZoneInfo(args.tz)).strftime("%H:%M:%S")
+
             # One line per session — easy diff vs golden
             for r in bundle["rows"]:
-                print(f"{r['start'][11:19]}  {r['end'][11:19]}  "
+                print(f"{clock(r['start'])}  {clock(r['end'])}  "
                       f"{r['project_name']:<20}  msg={r['msg_count']:<4}  "
                       f"dur={r['duration_min']:.1f}m  {r['session_id'][:8]}")
             w = bundle["worktime"]
@@ -309,6 +329,12 @@ def cmd_day(args):
                   f"{m['total_messages']} msgs · peak {bundle['peak_concurrency']}")
             print(f"active_wallclock = {w['active_wallclock_sec']/3600:.2f}h · "
                   f"assistant_wallclock = {w['assistant_wallclock_sec']/3600:.2f}h")
+            if activity:
+                analysis = bundle["analysis"]
+                metrics = analysis["metrics"]
+                print(f"{analysis['tz']} · {metrics['human_inputs']} human inputs · "
+                      f"{metrics['agent_wallclock_sec']/3600:.2f}h agent wall time · "
+                      f"{metrics['completions']} completions · {metrics['interruptions']} interruptions")
         else:
             _output(bundle, args.format)
     finally:
@@ -1751,7 +1777,10 @@ def build_parser():
     p_day.add_argument("date", help="YYYY-MM-DD")
     p_day.add_argument("--project", help="Filter by project name")
     p_day.add_argument("--user", help="Filter by username")
+    p_day.add_argument("--host", help="Filter by hostname")
     p_day.add_argument("--source", help="Filter by source (claude_code, codex_cli, ...)")
+    p_day.add_argument("--analysis", choices=["activity"], help="Include Day View activity analysis")
+    p_day.add_argument("--tz", default="UTC", help="IANA time zone for activity analysis (default: UTC)")
     p_day.add_argument("--format", choices=["json", "table", "brief"], default="json",
                        help="Output format (default: json)")
     p_day.set_defaults(func=cmd_day)

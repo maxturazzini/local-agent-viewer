@@ -831,6 +831,7 @@
         .turn--developer .call-name { color: var(--muted); }
         .turn--user .turn-label { color: var(--accent); }
         .turn--assistant .turn-label { color: var(--text); }
+        .tx .message-target { outline: 2px solid var(--accent); outline-offset: -2px; }
         .turn-label .role-sub { font-weight: 500; letter-spacing: .02em; text-transform: none; color: var(--muted); }
 
         .turn-text {
@@ -2318,19 +2319,25 @@
         const map = {};
         messages.forEach(function(m){
             parseMessageContent(m.content).forEach(function(c){
-                if (c && c.type === 'tool_result' && c.tool_use_id && !(c.tool_use_id in map)) map[c.tool_use_id] = c;
+                if (c && c.type === 'tool_result' && c.tool_use_id && !(c.tool_use_id in map)) {
+                    map[c.tool_use_id] = { content: c, messageId: m.id };
+                }
             });
         });
         return map;
     }
 
     /* one tool_result row \u2014 used both inside a card and standalone (orphan) */
-    function resultRowHtml(res){
+    function messageIdAttr(id){
+        return id == null ? '' : ' data-message-id="' + escapeAttr(String(id)) + '"';
+    }
+
+    function resultRowHtml(res, messageId){
         const isErr = !!res.is_error;
         const raw = res.content;
         const txt = typeof raw === 'string' ? raw : JSON.stringify(raw);
         const longR = lineCount(txt) > 6;
-        return '<div class="result-row' + (isErr ? ' is-error' : '') + '">' +
+        return '<div class="result-row' + (isErr ? ' is-error' : '') + '"' + messageIdAttr(messageId) + '>' +
             '<span class="result-icon">' + (isErr ? TX_ICONS.err : TX_ICONS.ok) + '</span>' +
             '<div class="result-body">' +
                 '<div class="result-meta">' + (isErr ? 'Error' : 'Result') +
@@ -2343,7 +2350,8 @@
 
     /* a single tool_use card WITH its paired result bound inside */
     function renderToolCard(item, results, consumed){
-        const res = results[item.id];
+        const result = results[item.id];
+        const res = result && result.content;
         if (res && item.id) consumed.add(item.id);
         const _inp = item.input || {};
         const _recognized = _inp.command || _inp.file_path || _inp.pattern || _inp.description;
@@ -2360,7 +2368,7 @@
                 (long ? '<span class="call-size">' + sizeHint + '</span>' + TX_ICONS.caret : '') +
             '</' + headTag + '>';
         const detail = long ? '<div class="call-detail">' + inputDetail(item) + '</div>' : '';
-        const resultHtml = res ? resultRowHtml(res) : '';
+        const resultHtml = res ? resultRowHtml(res, result.messageId) : '';
         return '<div class="step-card' + (res && res.is_error ? ' is-error' : '') + '">' + head + detail + resultHtml + '</div>';
     }
 
@@ -2413,12 +2421,12 @@
     /* LAV-109: instructions the harness sent with role "developer" (Codex's base
        prompt, app context, multi-agent role...). Not said by anyone in the
        conversation: one collapsed card, first line as preview. */
-    function renderDeveloperTurn(items){
+    function renderDeveloperTurn(items, messageId){
         const body = items.filter(function(i){ return i.type === 'text' && i.text; })
             .map(function(i){ return i.text; }).join('\n\n').trim();
         if (!body) return '';
         const first = body.split('\n').find(function(l){ return l.trim(); }) || '';
-        return '<div class="turn turn--developer"><div class="step-card">' +
+        return '<div class="turn turn--developer"' + messageIdAttr(messageId) + '><div class="step-card">' +
             '<button class="call-row" type="button" aria-expanded="false">' +
                 '<span class="call-icon">' + TX_ICONS._default + '</span>' +
                 '<span class="call-name">Codex instructions</span>' +
@@ -2431,7 +2439,7 @@
     /* a full turn \u2014 keyed on msg.type (real API field), NOT msg.role */
     function renderTurn(msg, results, consumed){
         const items = parseMessageContent(msg.content);
-        if (msg.type === 'developer') return renderDeveloperTurn(items);
+        if (msg.type === 'developer') return renderDeveloperTurn(items, msg.id);
         const isUser = msg.type === 'user';
 
         // user turn that is ONLY tool_results = continuation -> skip the empty shell.
@@ -2469,7 +2477,7 @@
             }
         }
 
-        return '<div class="turn turn--' + cls + '">' + label + textHtml + subHtml + '</div>';
+        return '<div class="turn turn--' + cls + '"' + messageIdAttr(msg.id) + '>' + label + textHtml + subHtml + '</div>';
     }
 
     /* breadcrumb to parent (navigation via opts.onOpenInteraction) */
@@ -2571,7 +2579,7 @@
             parseMessageContent(msg.content).forEach(function(c){
                 if (c && c.type === 'tool_result') {
                     if (c.tool_use_id) { if (consumed.has(c.tool_use_id)) return; consumed.add(c.tool_use_id); }
-                    orphans += '<div class="substep">' + resultRowHtml(c) + '</div>';
+                    orphans += '<div class="substep">' + resultRowHtml(c, msg.id) + '</div>';
                 }
             });
         });
@@ -2844,7 +2852,7 @@
         applyCompactPref(_txMount.root);
 
         if (restore) {
-            if (restore.compact) { _setCompact(_txMount.root, true); }
+            _setCompact(_txMount.root, restore.compact);
             if (restore.activeTab === 'cost') {
                 var costTab = _txMount.auxEl.querySelector('#txTabCost');
                 if (costTab) costTab.click();
@@ -2854,11 +2862,23 @@
 
         var closeBtn = _txMount.headEl.querySelector('.tx-close');
         if (closeBtn) closeBtn.focus();
+        if (/^[0-9]+$/.test(data._messageId || '')) {
+            var message = _txMount.bodyEl.querySelector('[data-message-id="' + data._messageId + '"]');
+            if (message) {
+                message.classList.add('message-target');
+                if (!restore) {
+                    _setCompact(_txMount.root, false);
+                    message.tabIndex = -1;
+                    message.focus({ preventScroll: true });
+                    message.scrollIntoView({ block: 'center', inline: 'nearest' });
+                }
+            }
+        }
         return _txMount;
     }
 
     // Fetch + mount for a surface. mode defaults to the current/persisted preference.
-    async function openInteraction(sessionId, projectId, mode) {
+    async function openInteraction(sessionId, projectId, mode, messageId) {
         mode = mode || _openMode || loadOpenMode();
         var target = surfaceTarget(mode);
         var host = target.host;
@@ -2882,6 +2902,7 @@
             var data = results[0];
             data._kbData = results[1];
             data._sqlMeta = results[2];
+            data._messageId = messageId;
 
             // guard: surface closed during the fetch, or a newer open/mode superseded this one
             if (!target.isLive() || _seq !== _openSeq || _openMode !== mode) return;
@@ -3529,7 +3550,7 @@
         var urlParams = new URLSearchParams(window.location.search);
         var sessionParam = urlParams.get('session');
         if (sessionParam) {
-            openInteraction(sessionParam, urlParams.get('project_id'));
+            openInteraction(sessionParam, urlParams.get('project_id'), undefined, urlParams.get('message_id'));
         }
     }
 

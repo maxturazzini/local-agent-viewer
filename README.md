@@ -189,6 +189,7 @@ lav kb tags <session_id> --set "new,tags"
 # Day View — daily Gantt + honest worktime metrics
 lav day 2026-05-12
 lav day 2026-05-12 --project miniMe --format brief
+lav day 2026-12-18 --analysis activity --tz Europe/Rome
 
 # Sync & pricing
 lav sync
@@ -328,7 +329,17 @@ Each layer is independent — the core works with just layer 1. Classification a
 - **Users** — per-user drill-down with 7 views
 - **Knowledge Base** — semantic search across interactions
 - **Cost Intelligence** — work patterns, task-type costs, efficiency metrics
-- **Day View** — daily Gantt of all sessions grouped by project, concurrency curve, and two honest worktime metrics (`active_wallclock`, `assistant_wallclock`) that avoid the ~13× inflation of span-sum. Hover any metric card for its definition. Toggle "Show subagents" to include sessions with `parent_session_id`.
+- **Day View** — explore one local day of human inputs, agent turns, background work and session switches. Select a marker or interval to see the evidence and open its transcript. Drag across either chart to zoom both.
+
+### Reading Day View
+
+**Activity** keeps a faint, continuous project bar behind the execution intervals. The yellow band runs from a terminal response to your next request in that conversation. A child can keep working during this time. Expand a row or choose **Show subagents** to see individual workers. **End-to-end (classic)** shows continuous spans and the original statistics.
+
+**Waiting** distinguishes execution intervals that contain an input from the same user in another session. Hollow markers show activity outside the selected project, host or source. Select one to widen those filters. A gap in LAV can include work elsewhere, reading, or time away. **Parallelism** shows how many independent agent groups were executing together. A parent and its overlapping children count as one group.
+
+**Coverage and definitions** explains recorded, estimated and unresolved turns. Stripes identify estimates. Unresolved durations stay out of the averages. A local day can last 23 or 25 hours. The dashboard uses the browser time zone. The CLI and API default to UTC.
+
+Existing transcripts work immediately. The next parser run creates the lifecycle table. To recover stronger evidence from retained logs, use `lav-parse --since YYYY-MM-DD` on each source node and reconcile the same period on the collector. See the [timing model](docs/DATA_MODEL.md#8-day-view-timing-lav-116) for limitations.
 
 ### 4D Filtering
 Every query supports four independent dimensions:
@@ -628,6 +639,8 @@ launchctl load ~/Library/LaunchAgents/com.aimax.lav-server.plist
 | Endpoint | Method | Description |
 |----------|--------|-------------|
 | `/api/data` | GET | Full analytics with 4D filters |
+| `/api/day?date=2026-12-18` | GET | Daily UTC session spans and legacy worktime statistics |
+| `/api/day?date=2026-12-18&analysis=activity&tz=Europe/Rome` | GET | Local day with turn segments, intervention markers, coverage, metrics and concurrency |
 | `/api/projects` | GET | Project list with stats |
 | `/api/users` | GET | User list with stats |
 | `/api/user/{username}` | GET | User detail |

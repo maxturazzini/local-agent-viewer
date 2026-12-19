@@ -323,6 +323,9 @@ def _compare_session(agent_session, local_session, until) -> dict:
     result = {"differs": False, "lost": False, "absent": False,
               "collector_only": 0, "missing": {}, "tables": {}}
     for table in EXPORT_CHILD_TABLES:
+        if (table == "session_events" and table not in agent_tables
+                and not agent_session.get("session_events_supported")):
+            continue  # Older peers cannot report lifecycle rows.
         ours = local_tables.get(table, empty)
         theirs = agent_tables.get(table, empty)
         if ours["count"] == theirs["count"] and ours["max_ts"] == theirs["max_ts"]:

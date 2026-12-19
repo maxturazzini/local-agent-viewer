@@ -12,6 +12,7 @@ import lav  # noqa: F401 — triggers .env loading
 import getpass
 import io
 import json
+import re
 import socket
 import sqlite3
 import threading
@@ -194,51 +195,36 @@ def get_write_connection() -> sqlite3.Connection:
 # RESOLVE IDS from query params
 # ===========================================================================
 
-def resolve_ids(conn, params):
+def resolve_ids(conn, params, *, strict=False):
     """Resolve project/user/host query params to integer IDs.
 
     Accepts both names (project=miniMe) and IDs (project_id=5).
     Returns dict with project_id, user_id, host_id (or None).
     """
-    result = {
-        "project_id": None,
-        "user_id": None,
-        "host_id": None,
-    }
-
-    # Project
-    pid = params.get("project_id", [None])[0]
-    if pid:
-        result["project_id"] = int(pid)
-    else:
-        pname = params.get("project", [None])[0]
-        if pname:
-            row = run_query(conn, "SELECT id FROM projects WHERE name = ?", [pname])
-            if row:
-                result["project_id"] = row[0]["id"]
-
-    # User
-    uid = params.get("user_id", [None])[0]
-    if uid:
-        result["user_id"] = int(uid)
-    else:
-        uname = params.get("user", [None])[0]
-        if uname:
-            row = run_query(conn, "SELECT id FROM users WHERE username = ?", [uname])
-            if row:
-                result["user_id"] = row[0]["id"]
-
-    # Host
-    hid = params.get("host_id", [None])[0]
-    if hid:
-        result["host_id"] = int(hid)
-    else:
-        hname = params.get("host", [None])[0]
-        if hname:
-            row = run_query(conn, "SELECT id FROM hosts WHERE hostname = ?", [hname])
-            if row:
-                result["host_id"] = row[0]["id"]
-
+    result = {}
+    for name, table, column in (
+        ("project", "projects", "name"),
+        ("user", "users", "username"),
+        ("host", "hosts", "hostname"),
+    ):
+        id_key = f"{name}_id"
+        value = params.get(id_key, [None])[0]
+        result[id_key] = None
+        if value:
+            if strict and not re.fullmatch(r"[0-9]{1,19}", value):
+                raise ValueError(f"{id_key} must be a nonnegative integer")
+            dimension_id = int(value)
+            if strict and dimension_id >= 2**63:
+                raise ValueError(f"{id_key} exceeds the supported range")
+            result[id_key] = dimension_id
+        else:
+            label = params.get(name, [None])[0]
+            if label:
+                rows = run_query(conn, f"SELECT id FROM {table} WHERE {column} = ?", [label])
+                if rows:
+                    result[id_key] = rows[0]["id"]
+                elif strict:
+                    raise ValueError(f"Unknown {name}: {label}")
     return result
 
 
@@ -301,21 +287,17 @@ def pull_from_agents(conn, agents_config: list, agent_filter: str = None, full: 
                     package.get("host", {}),
                     package.get("user", {}),
                 )
-                # Advance cursor to the latest *message* timestamp imported,
-                # not the interaction (session-birth) timestamp. The agent now
-                # filters by COALESCE(MAX(messages.timestamp), c.timestamp), so
-                # "since" must track that same value or river sessions get
-                # exported on every pull. Fall back to interaction.timestamp
-                # for ghost sessions with no messages.
+                # Track the newest exported activity, including lifecycle events.
+                # The interaction timestamp covers sessions with no child rows.
                 imported_timestamps = []
                 for s in package.get("sessions", []):
                     interaction_ts = s.get("interaction", {}).get("timestamp", "")
                     if interaction_ts:
                         imported_timestamps.append(interaction_ts)
-                    for m in s.get("messages", []):
-                        msg_ts = m.get("timestamp", "")
-                        if msg_ts:
-                            imported_timestamps.append(msg_ts)
+                    for child_table in ("messages", "session_events"):
+                        for row in s.get(child_table, []):
+                            if row.get("timestamp"):
+                                imported_timestamps.append(row["timestamp"])
                 latest_ts = max(imported_timestamps, default=None)
                 # Only advance cursor when sessions were actually imported.
                 # When nothing arrives, keep the cursor where it was so the
@@ -866,24 +848,39 @@ class APIHandler(SimpleHTTPRequestHandler):
 
         if path == "/api/day":
             date = params.get("date", [None])[0]
-            import re as _re
-            if not date or not _re.match(r"^\d{4}-\d{2}-\d{2}$", date):
+            analysis = params.get("analysis", [None])[0]
+            if analysis is not None and analysis != "activity":
+                self.send_error(400, "analysis must be activity")
+                return
+            if not date or not re.match(r"^\d{4}-\d{2}-\d{2}$", date):
                 self.send_error(400, "date param required as YYYY-MM-DD")
                 return
+            if analysis == "activity":
+                params = parse_qs(parsed.query, keep_blank_values=True)
+                allowed = {"date", "analysis", "tz", "client", "project", "project_id",
+                           "user", "user_id", "host", "host_id"}
+                if params.keys() - allowed or any(len(values) != 1 for values in params.values()):
+                    self.send_error(400, "Unknown or repeated Day View parameters")
+                    return
             conn = get_read_connection()
             if not conn:
                 self.send_json({"error": "No database"})
                 return
             try:
-                ids = resolve_ids(conn, params)
                 client_source = params.get("client", [None])[0]
-                bundle = get_day_bundle(
-                    conn, date,
-                    project_id=ids["project_id"],
-                    user_id=ids["user_id"],
-                    host_id=ids["host_id"],
-                    client_source=client_source,
-                )
+                if analysis == "activity":
+                    from lav.time_intelligence import get_activity_day
+
+                    try:
+                        ids = resolve_ids(conn, params, strict=True)
+                        bundle = get_activity_day(conn, date, tz=params.get("tz", ["UTC"])[0],
+                                                  client_source=client_source, **ids)
+                    except (ValueError, OverflowError) as exc:
+                        self.send_error(400, explain=str(exc))
+                        return
+                else:
+                    ids = resolve_ids(conn, params)
+                    bundle = get_day_bundle(conn, date, client_source=client_source, **ids)
                 self.send_json(bundle)
             finally:
                 conn.close()
