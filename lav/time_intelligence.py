@@ -71,8 +71,8 @@ def _without(intervals, gaps):
     return result
 
 
-def _visible(content, human):
-    """Recognize plain exports and text/image blocks, never tool traffic."""
+def _visible(content, human, evidence):
+    """Keep only timing evidence from structured blocks, never their payloads."""
     if not isinstance(content, str) or not content:
         return False
     raw = content.strip()
@@ -84,6 +84,14 @@ def _visible(content, human):
         except (ValueError, RecursionError):
             blocks = raw
         if isinstance(blocks, list):
+            for block in blocks:
+                if not isinstance(block, dict):
+                    continue
+                if block.get('type') == 'tool_use' and block.get('name') in ('AskUserQuestion', 'SubagentHandback'):
+                    if isinstance(block.get('id'), str) and block['id']:
+                        evidence.setdefault('calls', []).append((block['id'], block['name']))
+                if block.get('type') == 'tool_result' and isinstance(block.get('tool_use_id'), str):
+                    evidence.setdefault('results', []).append((block['tool_use_id'], bool(block.get('is_error'))))
             if human and any(isinstance(b, dict) and b.get('type') == 'image' for b in blocks):
                 return True
             raw = ' '.join(b['text'] for b in blocks if isinstance(b, dict)
@@ -93,8 +101,11 @@ def _visible(content, human):
             raw = blocks
     if not human:
         return bool(raw.strip())
-    if raw.lstrip().startswith(('[Request interrupted by user', '<teammate-message', '<agent-message',
-                                 'Another Claude session sent a message:', '[Image: source:', '<task>',
+    if raw.lstrip().startswith(('Another Claude session sent a message:', '<agent-message', '<task-notification>')):
+        evidence['notification'] = True
+        return False
+    if raw.lstrip().startswith(('[Request interrupted by user', '<teammate-message',
+                                 '[Image: source:', '<task>',
                                  '<realtime_delegation', '<codex_delegation', '<scheduled-task',
                                  'This session is being continued from a previous conversation')):
         return False
@@ -120,7 +131,31 @@ class Turn:
         return _without([(self.start, self.end)], self.waits) if self.end is not None else []
 
 
-def _turns(messages, events):
+def _transcript_signals(messages, events, child):
+    """Recover matched blocking questions and child handbacks on pre-event DBs.
+
+    A gap between messages alone is never evidence of waiting for a person.
+    """
+    calls = {}
+    existing = {e['event_key'] for e in events}
+    extra = []
+    for msg in messages:
+        for ref, name in msg.get('calls', ()):
+            calls[ref] = (name, msg)
+        for ref, failed in msg.get('results', ()):
+            if ref not in calls:
+                continue
+            name, call = calls.pop(ref)
+            if name == 'SubagentHandback':
+                if child and not failed:
+                    extra.append((msg, 'turn_complete', ref))
+            elif not failed and 'wait_start:' + ref not in existing and 'wait_end:' + ref not in existing:
+                extra.extend(((call, 'wait_start', ref), (msg, 'wait_end', ref)))
+    return [dict(t=m['t'], event_type=kind, event_key=kind + ':' + ref,
+                 message_uuid=m['uuid'], turn_id=None) for m, kind, ref in extra]
+
+
+def _turns(messages, events, child=False):
     """Prefer lifecycle events. Fallback uses the final visible text before
     the next prompt. A trailing tool call invalidates earlier progress text.
     """
@@ -153,6 +188,28 @@ def _turns(messages, events):
     for prompt in prompts:
         if prompt['id'] not in represented:
             anchors.append((prompt['t'], prompt['id'], None, True))
+    # Claude can restart a finished exchange on receipt of another agent's
+    # message. A notification with no ensuing assistant activity starts nothing.
+    recovered = _transcript_signals(messages, events, child)
+    handbacks = {e['message_uuid'] for e in recovered if e['event_type'] == 'turn_complete'}
+    anchored = {mid for _, mid, _, _ in anchors}
+    previous_answer = False
+    handed_back = False
+    background = None
+    for msg in messages:
+        if msg['type'] == 'assistant':
+            if background is not None:
+                anchors.append((background['t'], background['id'], None, False))
+                background = None
+            previous_answer = msg['visible']
+            handed_back = False
+        elif msg['uuid'] in handbacks:
+            handed_back = True
+        elif ((msg.get('notification') and previous_answer) or (handed_back and msg['visible'])) and msg['id'] not in anchored:
+            background = msg
+        elif msg['visible']:
+            previous_answer = False
+            background = None
     anchors.sort(key=lambda item: item[0])
     turns, markers = [], []
     assistants = [m for m in messages if m['type'] == 'assistant']
@@ -166,6 +223,12 @@ def _turns(messages, events):
         if human:
             markers.append((start, mid, 'request'))
         signals = groups[tid] if tid else [e for e in events if start <= e['t'] < limit]
+        if tid and following is not None and (child or not turn.following_human):
+            # Older parsers kept the original turn ID on notification replies.
+            signals = [e for e in signals if e['t'] < limit]
+        fallback = [e for e in recovered if start <= e['t'] < limit]
+        if fallback:
+            signals = sorted(signals + fallback, key=lambda e: e['t'])
         pending = {}
         for e in signals:
             t, kind = e['t'], e['event_type']
@@ -191,7 +254,7 @@ def _turns(messages, events):
                 markers.append((t, ids.get(e['message_uuid']), 'request'))
         if turn.end is None:
             turn.end = turn.response
-        turn.recorded = bool(tid and turn.end is not None)
+        turn.recorded = bool(tid and turn.end is not None and not fallback)
         if not tid and turn.end is None:
             # Ties at millisecond resolution use insertion order.
             j = bisect_right(times, limit) - 1
@@ -200,7 +263,8 @@ def _turns(messages, events):
             # A later background message must not silently extend an earlier
             # visible answer through a long period with no assistant activity.
             for idx in range(bisect_left(times, start), j):
-                if times[idx+1] - times[idx] > 600 and assistants[idx]['visible']:
+                if (times[idx+1] - times[idx] > 600 and assistants[idx]['visible']
+                        and not any(times[idx] <= a < times[idx+1] for a, _ in turn.waits)):
                     j = idx
                     break
             if j >= 0 and (times[j] > start or
@@ -275,13 +339,13 @@ def _read_sessions(conn, lo, hi, user_id):
                     item = dict(zip(names[3:], values[3:]), t=t)
                     if table == 'messages':
                         # Do not retain large tool outputs or transcript bodies.
-                        item['visible'] = _visible(item.pop('content'), item['type'] == 'user')
+                        item['visible'] = _visible(item.pop('content'), item['type'] == 'user', item)
                     target[key].append(item)
     for rows in messages.values():
         rows.sort(key=lambda m: (m['t'], m['id']))
     for rows in events.values():
         rows.sort(key=lambda e: (e['t'], e['event_type'] == 'wait_end'))
-    return meta, families, {k: _turns(messages[k], events[k]) for k in meta}
+    return meta, families, {k: _turns(messages[k], events[k], child=k not in roots) for k in meta}
 
 
 def _curve(lo, hi, tracks):
@@ -422,6 +486,7 @@ def get_activity_day(conn, date_str, *, tz='UTC', project_id=None, user_id=None,
                             and turn.following_human and not turn.aborted
                             and turn.response is not None and follow >= turn.response)
             details = dict(confidence=confidence, message_id=turn.message_id, terminal_kind=terminal,
+                           human_start=root and turn.human and info['origin'] not in ('automated', 'harness'),
                            human_return=human_return,
                            turn_start=_iso(start), response=_iso(turn.response),
                            completion=_iso(completion),
@@ -431,6 +496,7 @@ def get_activity_day(conn, date_str, *, tz='UTC', project_id=None, user_id=None,
                            if follow and turn.response and follow >= turn.response and not turn.aborted else None,
                            cycle_sec=round(follow-start, 3) if follow else None,
                            autonomy_sec=_duration(execution) if end is not None else None,
+                           wait_sec=_duration(turn.waits),
                            subagents=len({key for key, _ in children}))
             for a, b, state in spans:
                 if b < lo or a >= hi or b < a or b == lo and a < lo:

@@ -162,6 +162,52 @@ class Activity(unittest.TestCase):
         self.event('A', 990, 'response', ref='async')
         self.assertEqual(self.day()['analysis']['metrics']['agent_work_sec'], 120)
 
+    def test_background_question_and_handback_in_legacy_and_recorded_history(self):
+        self.session('parent')
+        self.session('worker', parent='parent')
+        self.run_turn('parent', 540, 541)
+        self.msg('parent', 543, text='Another Claude session sent a message: job ready')
+        self.msg('parent', 544, 'assistant', 'Which one?')
+        self.msg('parent', 545, 'assistant', '[{"type":"tool_use","id":"q","name":"AskUserQuestion"}]')
+        self.msg('parent', 587, text='[{"type":"tool_result","tool_use_id":"q"}]')
+        self.msg('parent', 589, 'assistant', 'Done')
+        self.msg('parent', 591, text='Another Claude session sent a message: confirmation')
+        self.msg('parent', 592, 'assistant', 'Received')
+        self.msg('parent', 610)
+        for start, finish, ref in [(540.5, 542, 'one'), (588, 590, 'two')]:
+            self.msg('worker', start)
+            self.msg('worker', finish - 0.1, 'assistant', json.dumps([
+                dict(type='tool_use', name='SubagentHandback', id=ref)]))
+            self.msg('worker', finish, text=json.dumps([dict(type='tool_result', tool_use_id=ref)]))
+        for recorded in (False, True):
+            if recorded:
+                # The logger retained the same turn ID for later notification replies.
+                self.event('parent', 540, 'human')
+                self.event('parent', 541, 'response')
+                self.event('parent', 545, 'wait_start', ref='q')
+                self.event('parent', 587, 'wait_end', ref='q')
+                self.event('parent', 589, 'response', ref='background')
+                self.event('parent', 592, 'response', ref='confirmation')
+                self.event('worker', 540.5, 'human')
+                self.event('worker', 588, 'context', turn=None, ref='resume')
+            day = self.day()
+            spans = next(r['segments'] for r in day['rows'] if r['session_id'] == 'parent')
+            work = [s for s in spans if s['state'] == 'execution']
+            self.assertEqual([s['response_sec'] for s in work], [60, 2760, 2760, 60])
+            self.assertEqual([s['autonomy_sec'] for s in work], [120, 300, 300, 60])
+            waits = [s for s in spans if s['state'] == 'blocked']
+            self.assertEqual([s['wait_sec'] for s in waits], [2520])
+            self.assertEqual(day['analysis']['metrics']['agent_work_sec'], 480)
+            self.assertEqual(day['analysis']['metrics']['human_inputs'], 3)
+
+    def test_unrelated_results_do_not_create_user_waits(self):
+        self.session('A')
+        self.msg('A', 500)
+        self.msg('A', 501, 'assistant', '[{"type":"tool_use","id":"x","name":"AskUserQuestion"}]')
+        self.msg('A', 511, text='[{"type":"tool_result","tool_use_id":"other"}]')
+        self.msg('A', 512, 'assistant', 'Reply')
+        self.assertEqual(self.day()['rows'][0]['segments'][0]['wait_sec'], 0)
+
     def test_explicit_context_and_automation(self):
         self.session('A')
         self.msg('A', 510, text='injected by the system')

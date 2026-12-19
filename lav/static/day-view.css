@@ -156,6 +156,10 @@
     overflow-wrap: anywhere;
 }
 .dv-selection h4 { margin: 0 0 4px; font-size: .9rem; }
+.dv-selection dt { display: flex; align-items: center; gap: 6px; }
+.dv-selection .dv-explanation { font-weight: 400; overflow-wrap: normal; }
+.dv-selection .dv-evidence { color: var(--black); margin-top: 6px; }
+.dv-selection .dv-definitions { gap: 14px 22px; margin: 14px 0; }
 .dv-selection p { font-size: .8rem; color: var(--dim-gray); margin: 0 0 4px; }
 .dv-selection a { color: var(--dodger-blue); font-size: .83rem; }
 .dv-selection ul { list-style: none; padding: 0; margin: 0; }

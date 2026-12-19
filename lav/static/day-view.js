@@ -233,14 +233,14 @@ class DayView {
         return (detailed ? this.detailClock : this.clock).format(date);
     }
 
-    duration(value) {
+    duration(value, precise = false) {
         if (value == null || !Number.isFinite(value)) return '—';
         if (value === 0) return '0s';
         if (value < 1) return '<1s';
         const seconds = Math.round(value);
         const hours = Math.floor(seconds / 3600);
         const minutes = Math.floor(seconds % 3600 / 60);
-        return hours ? `${hours}h ${minutes}m` : seconds >= 60
+        return hours ? `${hours}h ${minutes}m` + (precise ? ` ${seconds % 60}s` : '') : seconds >= 60
             ? `${minutes}m ${seconds % 60}s` : `${seconds}s`;
     }
 
@@ -310,14 +310,18 @@ class DayView {
         return `${this.duration(metrics.autonomy_work_sec)} of eligible work ÷ ${inputs} ${label} ≈ ${this.duration(metrics.autonomy_sec)} per input.\n\n`;
     }
 
+    infoButton(label, id, explanation) {
+        const info = this.html('button', 'i', 'dv-info');
+        info.type = 'button';
+        info.setAttribute('aria-label', 'About ' + label);
+        return this.explain(info, id, explanation);
+    }
+
     cards(host, values) {
         host.replaceChildren(...values.map(([label, value, explanation], index) => {
             const card = this.html('dl', '', 'stat-card dv-card');
             const heading = this.html('dt', label, 'label');
-            const info = this.html('button', 'i', 'dv-info');
-            info.type = 'button';
-            info.setAttribute('aria-label', 'About ' + label);
-            heading.append(this.explain(info, host.id + '-info-' + index, explanation));
+            heading.append(this.infoButton(label, host.id + '-info-' + index, explanation));
             card.append(heading, this.html('dd', String(value ?? '—'), 'number'));
             return card;
         }));
@@ -325,9 +329,11 @@ class DayView {
 
     definitions(values) {
         const list = this.html('dl', '', 'dv-definitions');
-        for (const [label, value] of values) {
+        for (const [label, value, explanation] of values) {
             const item = this.html('div');
-            item.append(this.html('dt', label), this.html('dd', String(value ?? '—')));
+            const heading = this.html('dt', label);
+            if (explanation) heading.append(this.infoButton(label, 'dv-detail-' + list.childElementCount, explanation));
+            item.append(heading, this.html('dd', String(value ?? '—')));
             list.append(item);
         }
         return list;
@@ -790,7 +796,8 @@ class DayView {
         }
         this.action(marker, `${title} · ${this.rowTitle(row)}`, () => {
             this.showDetails(key, title, this.rowTitle(row), [
-                ['Project', row.project_name], ['Time', this.time(time, true)],
+                ['Project', row.project_name, 'The project containing this session.'],
+                ['Time', this.time(time, true), 'When this turn ended or was interrupted, in the selected time zone.'],
             ], this.interactionLink(row, segment.message_id));
         }, key);
     }
@@ -958,11 +965,13 @@ class DayView {
         return link;
     }
 
-    showDetails(key, title, caption, values, link) {
+    showDetails(key, title, caption, values, link, note) {
         const ui = this.elements;
+        this.hideTip();
         if (!key.startsWith('segment-') && !key.startsWith('input-')) this.highlightRange = null;
         this.selectionKey = key;
         ui.DetailsBody.replaceChildren(this.html('h4', title), this.html('p', caption));
+        if (note) ui.DetailsBody.append(this.html('p', note, 'dv-evidence'));
         if (values.length) ui.DetailsBody.append(this.definitions(values));
         if (link) ui.DetailsBody.append(link);
         ui.Details.hidden = false;
@@ -996,31 +1005,46 @@ class DayView {
 
     showRow(row, key) {
         this.showDetails(key, this.rowTitle(row), `${row.project_name} · ${row.source}`, [
-            ['Start', this.time(row.start, true)],
-            ['End', this.time(row.end, true)],
-            ['Messages', row.msg_count],
+            ['Start', this.time(row.start, true), 'First activity shown for this session on the selected day.'],
+            ['End', this.time(row.end, true), 'Last activity shown on the selected day. The span can include long breaks.'],
+            ['Messages', row.msg_count, 'Message records from this session on this day, including tool results and automatic instructions.'],
         ], this.interactionLink(row));
     }
 
     showSegment(row, segment, state, key) {
         this.highlightRange = [Date.parse(segment.start), Date.parse(segment.end)];
         const title = DayView.states[state][0];
-        const fields = [
-            ['Lead time', 'lead_sec'], ['Agent response time', 'response_sec'],
-            [segment.human_return === false ? 'Gap to next turn' : 'User Response Time', 'return_sec'],
-            ['Cycle time', 'cycle_sec'], ['Autonomy', 'autonomy_sec'],
-        ];
+        const duration = value => this.duration(value, true);
+        const gap = segment.human_return === false;
+        const note = segment.confidence === 'estimated'
+            ? 'Timing reconstructed from log entries. Gaps can include unrecorded waits.'
+            : segment.confidence === 'unknown' ? 'The log does not establish a complete interval.' : '';
         this.showDetails(key, `${title} · ${segment.confidence}`, this.rowTitle(row), [
-            ['Project', row.project_name],
-            ['Interval', `${this.time(segment.start, true)} → ${this.time(segment.end, true)}`],
-            ...(state === 'deferred' ? [['Long pause threshold', this.elements.Pause.value + ' min']] : []),
-            ['Turn start', this.time(segment.turn_start, true)],
-            ['Terminal response', this.time(segment.response, true)],
-            ['Completion', this.time(segment.completion, true)],
-            ...fields.map(([label, field]) => [label, this.duration(segment[field])]),
-            ['Other inputs this day', segment.other_inputs], ['Other projects this day', segment.other_projects],
-            ['Peak groups', segment.peak], ['Subagents', segment.subagents],
-        ], this.interactionLink(row, segment.message_id));
+            ['Project', row.project_name, 'The project containing the selected session.'],
+            ['Selected interval', `${this.time(segment.start, true)} → ${this.time(segment.end, true)}`,
+                'The segment you selected, limited to this day. A turn can contain several execution and waiting intervals.'],
+            ['Interval duration', state === 'unknown' ? '—' : duration((Date.parse(segment.end) - Date.parse(segment.start)) / 1000),
+                'Length of the selected segment. The other durations below describe the whole turn.'],
+            ...(state === 'deferred' ? [['Long pause threshold', this.elements.Pause.value + ' min',
+                'The display threshold applies to the complete gap, including any time across midnight.']] : []),
+            ['Turn start', this.time(segment.turn_start, true), 'When a request or a background message started this turn.'],
+            ['Trigger', row.is_subagent ? 'Delegation' : segment.human_start ? 'User input' : 'Background',
+                'Whether a user request, delegated task or background event started the turn. Older transcripts can only provide an estimate.'],
+            ['Reply sent', this.time(segment.response, true), 'When the agent gave its final reply for this turn. Progress updates do not count as final replies.'],
+            ['Group finished', this.time(segment.completion, true), 'When the agent and its associated subagents finished or stopped. A child can keep working after the reply.'],
+            ['Time to reply', duration(segment.response_sec), 'From turn start to the final reply, including time spent waiting for input.'],
+            ['Group elapsed time', duration(segment.lead_sec), 'From turn start until the whole group stopped. This includes waits and any work after the reply.'],
+            ['Agent work', duration(segment.autonomy_sec), 'Execution time for this turn, including tools and subagents. Overlaps count once. Known waits are excluded unless a child kept working. This is not a measure of continuous computation.'],
+            ['Wait for input', segment.wait_sec === 0 ? 'None logged' : duration(segment.wait_sec),
+                'Time the agent was blocked on a question or approval. A child can work during this wait, so work and wait can overlap.'],
+            [gap ? 'Gap to next turn' : 'User response time', duration(segment.return_sec),
+                gap ? 'From the reply to the next turn, which may have started automatically.' : 'From this reply to the next human request in this session. This can include breaks or work elsewhere.'],
+            ['Start to next start', duration(segment.cycle_sec), 'From this turn’s start to the next turn’s start in this session. A dash means no next start was found.'],
+            ['Inputs elsewhere', segment.other_inputs, 'Inputs by the same person in other sessions during the selected interval, including sessions outside the filters.'],
+            ['Other projects', segment.other_projects, 'Distinct projects other than this one that received those inputs. Other sessions in the same project do not increase this count.'],
+            ['Peak active groups', segment.peak, 'Most independent groups working simultaneously within the selected interval and filters. Each agent and its children count as one group.'],
+            ['Subagents', segment.subagents, 'Distinct child sessions with measurable work attributed to this turn. Missing end events can leave children out of this count.'],
+        ], this.interactionLink(row, segment.message_id), note);
     }
 
     inputTitle(input) {
@@ -1031,11 +1055,11 @@ class DayView {
         this.highlightRange = [Date.parse(input.time), Date.parse(input.time) + 1];
         const row = input.external ? null : this.rowsByKey.get(this.key(input));
         const values = input.external ? [] : [
-            ['Project', row?.project_name],
-            ['Since previous input', this.duration(input.previous_sec)],
-            ['Session switch', this.yesNo(input.session_switch)],
-            ['Project switch', this.yesNo(input.project_switch)],
-            ['Active groups', input.active_groups],
+            ['Project', row?.project_name, 'The project where this input was sent.'],
+            ['Since previous input', this.duration(input.previous_sec), 'Time since the same person’s previous input on this day, including sessions outside the filters.'],
+            ['Session switch', this.yesNo(input.session_switch), 'The previous input went to a different conversation.'],
+            ['Project switch', this.yesNo(input.project_switch), 'The previous input went to a different project.'],
+            ['Active groups', input.active_groups, 'Independent agent groups running when this input was sent, within the current filters.'],
         ];
         const caption = [this.time(input.time, true), row ? this.rowTitle(row) : null].filter(Boolean).join(' · ');
         this.showDetails(key, this.inputTitle(input), caption, values,
