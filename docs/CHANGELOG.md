@@ -3,6 +3,7 @@
 ## Unreleased
 
 LAV-116: Day View 2.0 tracks human interventions and overlapping agent work.
+- Release checks cover child-only execution, midnight interruptions, partial lifecycle data, unlinked Cowork permission pairs and incomplete waits. Collectors create the lifecycle table at startup. New ChatGPT imports use UTC. Day View reads older ChatGPT timestamps without an offset in the server's local time zone.
 - A compact strip below Concurrency shows daily Agent Waiting for User, Wait episodes, Work during waits and Parallel execution. Overlapping waits count once for elapsed time and separately per parent for episodes.
 - Turn details explain every field, including the distinction between segment duration, reply latency, group elapsed time and agent work. Claude background replies, matched questions and subagent handbacks are now separated when reconstructing historical activity.
 - Long pauses defaults to 15 minutes. A thin gray connector marks longer gaps, pale yellow indicates intervening activity in another session, and explicit blocks remain orange. The threshold affects only the display. Automated restarts and child turns no longer appear as human responses.

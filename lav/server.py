@@ -1511,6 +1511,9 @@ def _migrate_pricing_columns():
             # (origin class); same reason, same healing by the next parse.
             from lav.parsers.jsonl import _migrate_add_session_entrypoint
             _migrate_add_session_entrypoint(conn)
+            # A collector may receive events before the first local parser run.
+            from lav import session_events
+            conn.executescript(session_events.SCHEMA)
         finally:
             conn.close()
     except sqlite3.Error as e:

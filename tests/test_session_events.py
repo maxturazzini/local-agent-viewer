@@ -103,6 +103,16 @@ class SessionEventsTest(unittest.TestCase):
         ])
         self.assertNotIn("Private", repr(self.agent.execute("SELECT * FROM session_events").fetchall()))
 
+    def test_internal_claude_messages_keep_negative_evidence(self):
+        project = self.root / "internal"
+        project.mkdir()
+        write_rows(project / "cc-session.jsonl", [
+            claude("user", 1, "hidden", "text", isVisibleInTranscriptOnly=True),
+            claude("user", 2, "internal", "text", sourceToolAssistantUUID="x"),
+        ])
+        parse_project(project, self.agent)
+        self.assertEqual([row[0] for row in self.event_rows()], ["context", "context"])
+
     def test_codex_event_only_late_completion_and_peer_round_trip(self):
         directory = self.root / "codex"
         directory.mkdir()

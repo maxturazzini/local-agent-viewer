@@ -23,7 +23,7 @@ import getpass
 import hashlib
 import json
 import sqlite3
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Optional
 
@@ -202,7 +202,7 @@ def epoch_to_iso(epoch: Optional[float]) -> str:
     if not epoch:
         return ""
     try:
-        return datetime.fromtimestamp(epoch).isoformat()
+        return datetime.fromtimestamp(epoch, timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")
     except (OSError, ValueError, OverflowError):
         return ""
 

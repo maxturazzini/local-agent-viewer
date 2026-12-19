@@ -330,6 +330,10 @@ Entry point: [otel-gap/00-stato-e-decisioni.md](otel-gap/00-stato-e-decisioni.md
 
 ## 8. Day View timing (LAV-116)
 
+New ChatGPT imports use UTC. Early ChatGPT exports were imported as local clock times without an offset. Day View assumes the server shares the importing machine's time zone for those entries. Their original offset cannot be recovered from the database alone.
+
+An interruption belongs to the day the parent stopped, even if a child continued into the next day. Known execution contributes to group totals when a parent's prompt is missing. Incomplete waits have a start point and no elapsed duration. A partially instrumented turn can use an estimated reply once a later human request establishes a boundary.
+
 The parser creates `session_events` on writable initialization. Each event stores the four dimension IDs, timestamp, event type and key, optional turn ID, message UUID and duration in milliseconds. The primary key is `(session_id, project_id, event_key)`. Events contain no prompt bodies. Message links use the local database's numeric message ID, which can differ between machines.
 
 Claude Code and Codex emit different lifecycle signals. Keep requests, visible responses, completion, interruptions and paired synchronous waits distinct. Claude Code can repeat an API message across content blocks and send later notifications after the terminal answer. Prefer the visible block and the first terminal answer for a turn. Context markers preserve source flags that would otherwise be lost when messages are normalized. Acknowledging an asynchronous question does not establish a blocking wait.

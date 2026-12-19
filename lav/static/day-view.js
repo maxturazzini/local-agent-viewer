@@ -1039,7 +1039,8 @@ class DayView {
             ['Project', row.project_name, 'The project containing the selected session.'],
             ['Selected interval', `${this.time(segment.start, true)} → ${this.time(segment.end, true)}`,
                 'The segment you selected, limited to this day. A turn can contain several execution and waiting intervals.'],
-            ['Interval duration', state === 'unknown' ? '—' : duration((Date.parse(segment.end) - Date.parse(segment.start)) / 1000),
+            ['Interval duration', state === 'unknown' || (state === 'blocked' && segment.wait_sec == null)
+                ? '—' : duration((Date.parse(segment.end) - Date.parse(segment.start)) / 1000),
                 'Length of the selected segment. The other durations below describe the whole turn.'],
             ...(state === 'deferred' ? [['Long pause threshold', this.elements.Pause.value + ' min',
                 'The display threshold applies to the complete gap, including any time across midnight.']] : []),

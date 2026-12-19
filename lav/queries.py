@@ -3929,6 +3929,13 @@ def get_day_bundle(conn, date_str: str,
     """
     from datetime import datetime, timedelta
 
+    # Older ChatGPT exports stored timezone-free *local* ISO values. Normalize
+    # only in the enhanced view, preserving the legacy API and stored records.
+    clock = """CASE WHEN ss.source='chatgpt' AND substr(m.timestamp,20,1) IN ('', '.')
+                    AND substr(m.timestamp,-1) != 'Z' AND substr(m.timestamp,-6,1) NOT IN ('+', '-')
+               THEN strftime('%Y-%m-%dT%H:%M:%fZ',m.timestamp,'utc')
+               ELSE m.timestamp END""" if utc_bounds else 'm.timestamp'
+
     def day_filters(alias):
         # Opt-in activity view supplies UTC bounds of a local calendar day.
         where, params = build_filters(
@@ -3939,6 +3946,13 @@ def get_day_bundle(conn, date_str: str,
             where = _and_clause(where, f"{alias}.timestamp >= ? AND {alias}.timestamp < ? "
                                        f"AND julianday({alias}.timestamp) IS NOT NULL")
             params.extend(utc_bounds)
+            if alias == 'm':
+                from datetime import timezone
+                local = [datetime.fromisoformat(t).replace(tzinfo=timezone.utc)
+                         .astimezone().strftime('%Y-%m-%dT%H:%M:%S') for t in utc_bounds]
+                params[-2:] = [min(utc_bounds[0], local[0]), max(utc_bounds[1], local[1])]
+                where = _and_clause(where, f"({clock}) >= ? AND ({clock}) < ?")
+                params.extend(utc_bounds)
         return where, params
 
     where_msg, params_msg = day_filters('m')
@@ -3948,8 +3962,8 @@ def get_day_bundle(conn, date_str: str,
         SELECT
             m.session_id,
             m.project_id,
-            MIN(m.timestamp) AS start_ts,
-            MAX(m.timestamp) AS end_ts,
+            MIN({clock}) AS start_ts,
+            MAX({clock}) AS end_ts,
             COUNT(*) AS msg_count,
             SUM(CASE WHEN m.type = 'user' THEN 1 ELSE 0 END) AS user_msgs,
             SUM(CASE WHEN m.type = 'assistant' THEN 1 ELSE 0 END) AS assistant_msgs
@@ -4001,11 +4015,11 @@ def get_day_bundle(conn, date_str: str,
     meta_map = {(r["session_id"], r["project_id"]): r for r in enriched_rows}
 
     msg_rows = run_query(conn, f"""
-        SELECT m.session_id, m.project_id, m.type, m.timestamp
+        SELECT m.session_id, m.project_id, m.type, {clock} AS timestamp
         FROM messages m
         {join_ss_msg}
         {where_msg}
-        ORDER BY m.session_id, m.project_id, m.timestamp
+        ORDER BY m.session_id, m.project_id, timestamp
     """, params_msg)
 
     def _parse(ts: str):

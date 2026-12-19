@@ -78,12 +78,16 @@ def _event(timestamp, kind, discriminator, turn_id=None, uuid=None, duration=Non
     }
 
 
-def _claude_user_input(record, blocks, strip_tags):
-    if (record.get("promptSource") == "system" or record.get("rowSource") == "harness"
+def _claude_context(record):
+    return (record.get("promptSource") == "system" or record.get("rowSource") == "harness"
             or any(record.get(flag) for flag in (
                 "isMeta", "isCompactSummary", "isVisibleInTranscriptOnly",
                 "sourceToolAssistantUUID", "isSynthetic",
-            ))):
+            )))
+
+
+def _claude_user_input(record, blocks, strip_tags):
+    if _claude_context(record):
         return False
     return any(
         b.get("type") == "image" or
@@ -131,9 +135,8 @@ class ClaudeEvents:
                 self.aborted = False
                 yield _event(timestamp, "human", uuid or timestamp, self.turn_id, uuid)
                 yield _event(timestamp, "turn_start", self.turn_id, self.turn_id, uuid)
-            elif uuid and any(b.get('type') in ('text', 'image') for b in blocks) and (
-                    record.get('promptSource') == 'system' or record.get('rowSource') == 'harness'
-                    or record.get('isMeta') or record.get('isSynthetic') or record.get('isCompactSummary')):
+            elif uuid and _claude_context(record) and any(
+                    b.get('type') in ('text', 'image') for b in blocks):
                 # The messages table loses these flags. Preserve negative evidence
                 # so the legacy fallback cannot turn scheduled prompts into people.
                 yield _event(timestamp, 'context', uuid, uuid=uuid)

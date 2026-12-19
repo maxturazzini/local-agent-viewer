@@ -266,6 +266,70 @@ class Activity(unittest.TestCase):
         self.assertEqual(analysis['metrics']['agent_wallclock_sec'], 0)
         self.assertIsNone(analysis['metrics']['autonomy_sec'])
 
+    def test_partial_turn_falls_back_only_after_next_human_request(self):
+        self.session('A')
+        self.run_turn('A', 510, 515)
+        self.event('A', 510, 'human')
+        self.msg('A', 530)
+        segment = self.day()['rows'][0]['segments'][0]
+        self.assertEqual((segment['confidence'], segment['response_sec']), ('estimated', 300))
+
+    def test_untagged_wait_pair_and_unresolved_wait(self):
+        self.session('A')
+        self.run_turn('A', 510, 530, True)
+        self.event('A', 511, 'wait_start', turn=None, ref='ask')
+        self.event('A', 521, 'wait_end', turn=None, ref='ask')
+        self.event('A', 540, 'human', 'next')
+        self.event('A', 545, 'wait_start', 'next')
+        day = self.day()
+        self.assertEqual(day['analysis']['metrics']['agent_waiting_for_user_sec'], 600)
+        waits = [s for s in day['rows'][0]['segments'] if s['state'] == 'blocked']
+        self.assertEqual([s['wait_sec'] for s in waits], [600, None])
+        self.assertEqual(waits[1]['start'], stamp(545))
+
+    def test_abort_day_precedes_group_completion(self):
+        self.session('A')
+        self.session('child', parent='A')
+        self.event('A', 1420, 'human')
+        self.event('A', 1435, 'abort')
+        self.run_turn('child', 1430, 1450)
+        day = self.day()
+        self.assertEqual(day['analysis']['metrics']['interruptions'], 1)
+        parent = next(r for r in day['rows'] if r['session_id'] == 'A')
+        self.assertEqual(parent['segments'][0]['terminal_at'], stamp(1435))
+        self.assertEqual(parent['segments'][0]['completion'], stamp(1450))
+        next_day = get_activity_day(self.db, '2026-12-19')
+        self.assertEqual(next_day['analysis']['metrics']['interruptions'], 0)
+
+    def test_multiday_child_without_parent_prompt(self):
+        self.session('A')
+        self.session('child', parent='A')
+        self.run_turn('child', -5, 1445, True)
+        day = self.day()
+        totals = day['analysis']['metrics']
+        self.assertEqual((totals['agent_work_sec'], totals['subagent_work_sec']), (86400, 86400))
+        self.assertEqual(totals['human_inputs'], 0)
+        self.assertIsNone(totals['autonomy_sec'])
+
+    def test_chatgpt_legacy_local_day_and_new_utc(self):
+        import os
+        import time
+        from unittest.mock import patch
+        from lav.parsers.chatgpt import epoch_to_iso
+        self.session('A')
+        self.db.execute("INSERT INTO session_sources(session_id,project_id,source) VALUES('A',1,'chatgpt')")
+        try:
+            with patch.dict(os.environ, TZ='Europe/Rome'):
+                time.tzset()
+                self.run_turn('A', 1438, 1439)
+                self.db.execute("UPDATE messages SET timestamp=rtrim(timestamp,'Z')")
+                day = self.day(tz='Europe/Rome')
+                self.assertEqual(day['rows'][0]['start'], stamp(1378))
+                self.assertEqual(day['analysis']['interventions'][0]['time'], stamp(1378))
+                self.assertEqual(epoch_to_iso(datetime.fromisoformat(stamp(1378)).timestamp()), stamp(1378))
+        finally:
+            time.tzset()
+
     def test_multi_day_recorded_turn_without_messages_inside_window(self):
         self.session('A')
         self.run_turn('A', -5, 1445, True)

@@ -22,10 +22,10 @@ def _iso(t):
         return datetime.fromtimestamp(t, UTC).isoformat(timespec='milliseconds').replace('+00:00', 'Z')
 
 
-def _seconds(value):
+def _seconds(value, *, legacy_local=False):
     try:
         dt = datetime.fromisoformat(value)
-        return (dt if dt.tzinfo else dt.replace(tzinfo=UTC)).timestamp()
+        return (dt if dt.tzinfo or legacy_local else dt.replace(tzinfo=UTC)).timestamp()
     except (ValueError, TypeError, OverflowError, OSError):
         return None
 
@@ -122,6 +122,7 @@ class Turn:
     recorded: bool = False
     aborted: bool = False
     waits: list = field(default_factory=list)
+    open_waits: list = field(default_factory=list)
     children: list = field(default_factory=list)
     following: float | None = None
     following_human: bool = False
@@ -191,6 +192,9 @@ def _turns(messages, events, child=False):
     # Claude can restart a finished exchange on receipt of another agent's
     # message. A notification with no ensuing assistant activity starts nothing.
     recovered = _transcript_signals(messages, events, child)
+    # A Cowork permission pair can arrive before an explicit prompt link.
+    # Match that pair only inside a single, unambiguous turn window.
+    unlinked = [e for e in events if not e['turn_id'] and e['event_type'] in ('wait_start', 'wait_end')]
     handbacks = {e['message_uuid'] for e in recovered if e['event_type'] == 'turn_complete'}
     anchored = {mid for _, mid, _, _ in anchors}
     previous_answer = False
@@ -227,6 +231,10 @@ def _turns(messages, events, child=False):
             # Older parsers kept the original turn ID on notification replies.
             signals = [e for e in signals if e['t'] < limit]
         fallback = [e for e in recovered if start <= e['t'] < limit]
+        if tid and unlinked:
+            within = [e for e in unlinked if start <= e['t'] < limit]
+            pairs = Counter(e['event_key'].partition(':')[2] for e in within)
+            fallback.extend(e for e in within if pairs[e['event_key'].partition(':')[2]] == 2)
         if fallback:
             signals = sorted(signals + fallback, key=lambda e: e['t'])
         pending = {}
@@ -255,7 +263,9 @@ def _turns(messages, events, child=False):
         if turn.end is None:
             turn.end = turn.response
         turn.recorded = bool(tid and turn.end is not None and not fallback)
-        if not tid and turn.end is None:
+        # A later human request closes a partially instrumented turn. Never
+        # promote the last progress message of an open live turn to a reply.
+        if turn.end is None and (not tid or turn.following_human) and not pending:
             # Ties at millisecond resolution use insertion order.
             j = bisect_right(times, limit) - 1
             while j >= 0 and times[j] == limit and assistants[j]['id'] >= (anchors[i+1][1] or 0):
@@ -274,6 +284,8 @@ def _turns(messages, events, child=False):
         if turn.end is not None:
             turn.waits.extend((a, turn.end) for a in pending.values() if a < turn.end)
             turn.waits = _union((a, min(b, turn.end)) for a, b in turn.waits)
+        else:
+            turn.open_waits = list(pending.values())
     return turns, markers
 
 
@@ -284,9 +296,12 @@ def _read_sessions(conn, lo, hi, user_id):
     events_available = bool(_table_columns(conn, 'session_events'))
     bounds = (_iso(lo)[:19], _iso(hi)[:19])
     active = set()
+    # Include the local-time edge of days with legacy ChatGPT imports.
+    local = [datetime.fromtimestamp(t).isoformat(timespec='seconds') for t in (lo, hi)]
     for table in (['messages', 'session_events'] if events_available else ['messages']):
         active.update(r[0] for r in conn.execute(
-            f'SELECT DISTINCT session_id FROM {table} WHERE timestamp >= ? AND timestamp < ?', bounds))
+            f'SELECT DISTINCT session_id FROM {table} WHERE timestamp >= ? AND timestamp < ?',
+            (min(bounds[0], local[0]), max(bounds[1], local[1])) if table == 'messages' else bounds))
     # A recorded multi-day run can span an entire day without a message.
     if events_available:
         active.update(r[0] for r in conn.execute("""
@@ -334,7 +349,8 @@ def _read_sessions(conn, lo, hi, user_id):
             names = [col[0] for col in cur.description]
             for values in cur:
                 key = values[0], values[1]
-                t = _seconds(values[2])
+                t = _seconds(values[2], legacy_local=table == 'messages'
+                             and key in meta and meta[key]['source'] == 'chatgpt')
                 if key in meta and t is not None:
                     item = dict(zip(names[3:], values[3:]), t=t)
                     if table == 'messages':
@@ -437,10 +453,11 @@ def get_activity_day(conn, date_str, *, tz='UTC', project_id=None, user_id=None,
     for row in rows.values():
         row.update(segments=[], title=row['summary'] or row['display'] or row['session_id'],
                    span_start=row['start'], span_end=row['end'])
-    selected = {k for k in families
+    eligible = {k for k in meta
                 if (project_id is None or k[1] == project_id)
                 and (host_id is None or meta[k]['host_id'] == host_id)
                 and (not client_source or meta[k]['source'] == client_source)}
+    selected = eligible.intersection(families)
     tracks = {name: [] for name in ('groups', 'subagents', 'blocked', 'open')}
     coverage = dict(recorded=0, estimated=0, unknown=0)
     samples, completions, interruptions = [], 0, 0
@@ -449,7 +466,7 @@ def get_activity_day(conn, date_str, *, tz='UTC', project_id=None, user_id=None,
     for k in selected:
         _associate(data[k][0], families[k], data)
 
-    for k in sorted(selected.union(rows)):
+    for k in sorted(eligible.union(rows)):
         if k not in data:
             continue
         root = k in selected
@@ -457,19 +474,26 @@ def get_activity_day(conn, date_str, *, tz='UTC', project_id=None, user_id=None,
         if k in rows and root:
             rows[k]['is_subagent'] = False
         work, blocked = [], []
+        if root:
+            # A parent can be a metadata-only shell. Keep known descendant
+            # execution in its group without inventing a parent prompt.
+            work.extend((max(lo, a), min(hi, b)) for child in families[k] if child in data
+                        for t in data[child][0] for a, b in t.execution if a < hi and b > lo)
         for turn in data[k][0]:
             start, end = turn.start, turn.end
             children = [(key, child) for key, child in turn.children if child.end is not None]
             last_child = max((child.end for _, child in children), default=start)
             completion = max(end, last_child) if end is not None else None
+            terminal_at = end if turn.aborted else completion
+            open_waits = [t for t in turn.open_waits if lo <= t < hi]
             carry_return = (turn.response is not None and turn.following is not None
                             and lo < turn.following < hi and not turn.aborted)
-            if start >= hi or ((completion or start) < lo and not carry_return):
+            if start >= hi or ((completion or start) < lo and not carry_return and not open_waits):
                 continue
             execution = _union(turn.execution + [iv for _, ch in children for iv in ch.execution])
             confidence = ('unknown' if end is None else 'recorded'
                           if turn.recorded and last_child <= end else 'estimated')
-            if root and completion is not None and lo <= completion < hi:
+            if root and terminal_at is not None and lo <= terminal_at < hi:
                 if turn.aborted:
                     interruptions += 1
                 else:
@@ -485,6 +509,7 @@ def get_activity_day(conn, date_str, *, tz='UTC', project_id=None, user_id=None,
             # day. No following request means no invented waiting interval.
             spans = [(a, b, 'execution') for a, b in execution]
             spans.extend((a, b, 'blocked') for a, b in turn.waits)
+            spans.extend((a, a, 'blocked') for a in open_waits)
             if turn.response is not None and turn.following is not None and not turn.aborted:
                 spans.append((turn.response, turn.following, 'return'))
             if not spans:
@@ -497,6 +522,7 @@ def get_activity_day(conn, date_str, *, tz='UTC', project_id=None, user_id=None,
                             and turn.following_human and not turn.aborted
                             and turn.response is not None and follow >= turn.response)
             details = dict(confidence=confidence, message_id=turn.message_id, terminal_kind=terminal,
+                           terminal_at=_iso(terminal_at),
                            human_start=root and turn.human and info['origin'] not in ('automated', 'harness'),
                            human_return=human_return,
                            turn_start=_iso(start), response=_iso(turn.response),
@@ -507,7 +533,7 @@ def get_activity_day(conn, date_str, *, tz='UTC', project_id=None, user_id=None,
                            if follow and turn.response and follow >= turn.response and not turn.aborted else None,
                            cycle_sec=round(follow-start, 3) if follow else None,
                            autonomy_sec=_duration(execution) if end is not None else None,
-                           wait_sec=_duration(turn.waits),
+                           wait_sec=None if turn.open_waits else _duration(turn.waits),
                            subagents=len({key for key, _ in children}))
             for a, b, state in spans:
                 if b < lo or a >= hi or b < a or b == lo and a < lo:
