@@ -3286,7 +3286,8 @@
 
         // Cumulative cost chart
         var timeline = costProfile.timeline || [];
-        if (timeline.length > 0) {
+        // The transcript and the cost tables work even if the CDN is offline.
+        if (timeline.length > 0 && typeof Chart === 'function') {
             var canvasWrap = document.createElement('div');
             canvasWrap.style.cssText = 'background: #FFFFFF; border-radius: 16px; padding: 24px; margin-bottom: 20px; box-shadow: 0 2px 8px rgba(0,0,0,0.06);';
             canvasWrap.insertAdjacentHTML('beforeend', '<div style="font-size: 1rem; font-weight: 700; margin-bottom: 16px;">Cumulative Cost Timeline</div>');

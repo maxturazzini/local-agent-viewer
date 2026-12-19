@@ -1689,16 +1689,16 @@
         <div class="dv-status" id="dvStatus" role="status" hidden></div>
         <button type="button" class="dv-btn" id="dvRetry" hidden>Retry</button>
         <div id="dvContent" hidden>
-            <div class="dv-cards" id="dvCards" aria-label="Day summary"></div>
-            <section class="dv-panel" aria-labelledby="dvTimelineTitle">
+            <div class="stats-grid dv-cards" id="dvCards" aria-label="Day summary"></div>
+            <section class="chart-container dv-panel" aria-labelledby="dvTimelineTitle">
                 <header class="dv-panel-header">
                     <div>
-                        <h3 id="dvTimelineTitle">Session timeline</h3>
+                        <h3 class="chart-title" id="dvTimelineTitle">Session timeline</h3>
                         <p id="dvMeta" class="dv-note"></p>
                     </div>
                     <div class="dv-toolbar">
                         <label class="dv-mode">View
-                            <select class="dv-btn" id="dvMode">
+                            <select class="filter-select" id="dvMode">
                                 <option value="activity">Activity</option>
                                 <option value="waiting">Waiting</option>
                                 <option value="parallelism">Parallelism</option>
@@ -1716,30 +1716,30 @@
                     </div>
                     <p class="dv-note" id="dvHint"></p>
                 </div>
+                <div class="dv-legend" id="dvLegend"></div>
                 <aside class="dv-selection" id="dvDetails" aria-label="Selection details" aria-live="polite" hidden>
                     <div id="dvDetailsBody"></div>
                     <button type="button" class="dv-btn" id="dvClearDetails" aria-label="Close selection details">×</button>
                 </aside>
                 <div class="dv-scroll" id="dvChartHost"></div>
-                <div class="dv-legend" id="dvLegend"></div>
             </section>
-            <section class="dv-panel" aria-labelledby="dvConcurrencyTitle">
+            <section class="chart-container dv-panel" aria-labelledby="dvConcurrencyTitle">
                 <header class="dv-panel-header">
                     <div>
-                        <h3 id="dvConcurrencyTitle">Concurrency</h3>
+                        <h3 class="chart-title" id="dvConcurrencyTitle">Concurrency</h3>
                         <p id="dvPeakPill" class="dv-note"></p>
                     </div>
                     <div id="dvSeries" class="dv-series" role="group" aria-label="Concurrency series"></div>
                 </header>
                 <div class="dv-scroll" id="dvConcHost"></div>
             </section>
-            <details class="dv-panel dv-disclosure" id="dvCoverage">
+            <details class="chart-container dv-panel dv-disclosure" id="dvCoverage">
                 <summary>Coverage and definitions</summary>
                 <div id="dvCoverageBody"></div>
             </details>
-            <details class="dv-panel dv-disclosure" id="dvLegacy">
+            <details class="chart-container dv-panel dv-disclosure" id="dvLegacy">
                 <summary>Legacy statistics</summary>
-                <div class="dv-cards" id="dvLegacyCards"></div>
+                <div class="stats-grid dv-cards" id="dvLegacyCards"></div>
             </details>
         </div>
     </div>

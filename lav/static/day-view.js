@@ -1,35 +1,38 @@
 class DayView {
-    static palette = ['#3574bf', '#118164', '#a46b11', '#aa5187', '#4d62a5', '#a35b36'];
+    static palette = ['var(--deep-sky-blue)', 'var(--yellow)', 'var(--spring-green)',
+        'var(--light-pink)', 'var(--lilla)', 'var(--orange)', 'var(--dodger-blue)', 'var(--dark-gray)'];
     static states = {
-        execution: ['Execution', '#256fba',
+        execution: ['Execution', 'var(--dodger-blue)',
             'Time the agent or its subagents spent working on a request, including tool calls. Overlapping work within the group counts once.'],
-        return: ['Response to return', '#e7ac24',
+        return: ['Response to return', 'var(--yellow)',
             'From the agent’s reply to your next message in the same session. This can include breaks or work elsewhere. If you never return, no yellow bar appears.'],
-        blocked: ['Explicitly blocked', '#c83b48',
+        blocked: ['Explicitly blocked', 'var(--orange)',
             'The agent paused for an answer or permission. The log shows when it asked and when the wait ended. A subagent may still be working.'],
-        unknown: ['Unknown', '#718098',
+        unknown: ['Unknown', 'var(--dim-gray)',
             'The log has too little information to measure this turn. A hollow dot marks the request and its duration stays out of averages.'],
-        child: ['Subagent execution', '#8054b4',
+        child: ['Subagent execution', 'var(--lilla)',
             'Work delegated by a parent agent. A subagent can keep running after the parent replies.'],
-        parallel2: ['2 active groups', '#158982',
+        parallel1: ['1 active group', 'var(--dv-parallel-one)',
+            'One independent group is working. It can include multiple subagents.'],
+        parallel2: ['2 active groups', 'var(--dv-parallel-two)',
             'Two independent sessions were working at the same time. Each parent and its subagents count as one group.'],
-        parallel3: ['3 active groups', '#187294',
+        parallel3: ['3 active groups', 'var(--dv-parallel-three)',
             'Three independent sessions were working at the same time. Each parent and its subagents count as one group.'],
-        parallel4: ['4+ active groups', '#1d4278',
+        parallel4: ['4+ active groups', 'var(--dodger-blue)',
             'Four or more independent sessions were working at once. Check the concurrency chart for the exact count.'],
-        noInput: ['Execution without other inputs', '#7897ba',
+        noInput: ['Execution without other inputs', 'var(--dark-gray)',
             'LAV saw no input from you in another session during this interval. You may have been reading or working outside LAV.'],
-        withInput: ['Execution with other inputs', '#256fba',
+        withInput: ['Execution with other inputs', 'var(--dodger-blue)',
             'You sent at least one request, answer or interruption in another session while this agent worked. The bar covers the whole execution interval.'],
     };
     static series = {
-        groups: ['Active groups', '#256fba',
+        groups: ['Active groups', 'var(--dodger-blue)',
             'How many independent sessions are working at each moment. A parent and its running subagents count as one group.'],
-        subagents: ['Active subagents', '#8054b4',
+        subagents: ['Active subagents', 'var(--lilla)',
             'How many individual subagents are working at each moment. A single group can have several.'],
-        open: ['Open session spans', '#087f78',
+        open: ['Open session spans', 'var(--deep-sky-blue)',
             'How many top-level sessions span this moment, from first to last activity. This includes pauses between requests.'],
-        blocked: ['Blocked groups', '#c83b48',
+        blocked: ['Blocked groups', 'var(--orange)',
             'How many parent agents are waiting for an explicit answer or permission. Their subagents may still be active.'],
     };
     static interventionLabels = { request: 'Request', approval: 'Approval', interrupt: 'Interrupt' };
@@ -271,13 +274,13 @@ class DayView {
 
     cards(host, values) {
         host.replaceChildren(...values.map(([label, value, explanation], index) => {
-            const card = this.html('dl', '', 'dv-card');
-            const heading = this.html('dt', label);
+            const card = this.html('dl', '', 'stat-card dv-card');
+            const heading = this.html('dt', label, 'label');
             const info = this.html('button', 'i', 'dv-info');
             info.type = 'button';
             info.setAttribute('aria-label', 'About ' + label);
             heading.append(this.explain(info, host.id + '-info-' + index, explanation));
-            card.append(heading, this.html('dd', String(value ?? '—')));
+            card.append(heading, this.html('dd', String(value ?? '—'), 'number'));
             return card;
         }));
     }
@@ -363,30 +366,29 @@ class DayView {
         this.hideTip();
         const host = this.elements.Legend;
         const entries = this.classic ? [
-            ['Session span', '#5082bd', 'From the first to the last message of the day in this session, including breaks. The color identifies the project.'],
-            ['Subagent', '#8054b4', 'A session started by another agent. Its bar covers the time between its first and last messages, including pauses.'],
+            ['Session span', 'var(--deep-sky-blue)', 'From the first to the last message of the day in this session, including breaks. The color identifies the project.'],
+            ['Subagent', 'var(--lilla)', 'A session started by another agent. Its bar covers the time between its first and last messages, including pauses.'],
         ] : [
             ...Object.entries(DayView.states)
                 .filter(([key]) => !key.startsWith('parallel') || this.elements.Mode.value === 'parallelism')
                 .filter(([key]) => !['noInput', 'withInput'].includes(key) || this.elements.Mode.value === 'waiting')
-                .filter(([key]) => key !== 'execution' || this.elements.Mode.value !== 'waiting')
+                .filter(([key]) => key !== 'execution' || this.elements.Mode.value === 'activity')
                 .map(([, value]) => value),
-            ['Estimated', 'repeating-linear-gradient(135deg,#596f91 0 2px,#e6edf7 2px 4px)',
+            ['Estimated', 'repeating-linear-gradient(135deg,var(--dim-gray) 0 2px,var(--light-gray) 2px 4px)',
                 'Diagonal stripes mean LAV inferred timing from messages or related subagent activity. The exact start or end may differ.'],
-            ['Recorded', '#596f91', 'A solid bar means the log supplied the start and end of the turn. The bar color shows the activity.'],
-            ['◆ In filter', null, 'A human input in a session matching your filters. A numbered badge groups nearby inputs. Select it to see each one.'],
-            ['◇ Outside filter', null, 'The same person interacted with a session outside the selected project, host or source. Its details stay hidden until you widen the filters.'],
-            ['■ Completion', null, 'The turn ended here, including any associated subagents. The marker gives the end time, regardless of the quality of the result.'],
-            ['× Interruption', null, 'The log reports that the turn stopped before normal completion. Open the interaction to check what happened.'],
+            ['Recorded', 'var(--dim-gray)', 'A solid bar means the log supplied the start and end of the turn. The bar color shows the activity.'],
+            ['In filter', 'var(--dv-human)', 'A human input in a session matching your filters. A numbered badge groups nearby inputs. Select it to see each one.', '◆'],
+            ['Outside filter', 'var(--dv-human)', 'The same person interacted with a session outside the selected project, host or source. Its details stay hidden until you widen the filters.', '◇'],
+            ['Completion', 'var(--black)', 'The turn ended here, including any associated subagents. The marker gives the end time, regardless of the quality of the result.', '▪'],
+            ['Interruption', 'var(--red)', 'The log reports that the turn stopped before normal completion. Open the interaction to check what happened.', '×'],
         ];
-        host.replaceChildren(...entries.map(([label, color, explanation], index) => {
+        host.replaceChildren(...entries.map(([label, color, explanation, symbol], index) => {
             const item = this.html('button', '', 'dv-legend-label');
             item.type = 'button';
-            if (color) {
-                const swatch = this.html('i', '', 'dv-swatch');
-                swatch.style.background = color;
-                item.append(swatch);
-            }
+            const swatch = this.html('i', symbol, symbol ? 'dv-symbol' : 'dv-swatch');
+            swatch.setAttribute('aria-hidden', 'true');
+            swatch.style[symbol ? 'color' : 'background'] = color;
+            item.append(swatch);
             item.append(document.createTextNode(label));
             return this.explain(item, 'dv-legend-' + index, explanation);
         }));
@@ -415,7 +417,7 @@ class DayView {
     layout() {
         const width = Math.max(670, this.elements.ChartHost.clientWidth);
         const [start, end] = this.range || this.fullRange;
-        const left = this.classic ? 182 : 218;
+        const left = Math.min(252, Math.max(168, Math.round(width * .21)));
         const right = width - 18;
         return {
             width, left, right, start, end,
@@ -487,7 +489,7 @@ class DayView {
             const pattern = this.svg(defs, 'pattern', {
                 id: 'dv-estimated', patternUnits: 'userSpaceOnUse', width: 5, height: 5, patternTransform: 'rotate(35)',
             });
-            this.svg(pattern, 'rect', { width: 2, height: 5, fill: '#fff', opacity: .63 });
+            this.svg(pattern, 'rect', { width: 1.5, height: 5, fill: 'var(--white)', opacity: .55 });
         }
         return this.svg(svg, 'g', { 'clip-path': `url(#${id})` });
     }
@@ -539,8 +541,8 @@ class DayView {
             host.replaceChildren(this.html('p', 'No sessions on this date for these filters.', 'dv-empty'));
             return;
         }
-        const step = 25;
-        const lane = this.classic ? 24 : 56;
+        const step = 28;
+        const lane = this.classic ? 27 : 60;
         const bottom = lane + projects.reduce((total, project) => total + step * (project.rows.length + 1), 0);
         const chart = this.chart(host, layout, bottom + 7, 'Session timeline');
         this.axes(chart, layout, bottom);
@@ -551,11 +553,13 @@ class DayView {
         let top = lane;
         for (const project of projects) {
             this.svg(backgrounds, 'rect', { x: 0, y: top, width: layout.width, height: step - 1,
-                rx: 4, fill: project.color, opacity: .09 });
-            this.svg(backgrounds, 'rect', { x: 0, y: top + 2, width: 3, height: step - 5, rx: 1.5, fill: project.color });
-            const label = this.svg(chart, 'text', { x: 11, y: top + 16, class: 'dv-project' },
-                this.shortText(project.name, 28));
-            this.svg(label, 'title', {}, `${project.name} · ${project.rows.length} sessions`);
+                rx: 4, fill: project.color, opacity: .10 });
+            this.svg(backgrounds, 'rect', { x: 0, y: top + 2, width: 5, height: step - 5, rx: 1.5, fill: project.color });
+            const params = new URLSearchParams({ project: project.name });
+            this.timelineLink(chart, layout, 13, top, project.name, 'dv-project', params);
+            const count = project.rows.length;
+            this.svg(chart, 'text', { x: layout.right, y: top + 18, 'text-anchor': 'end',
+                class: 'dv-count' }, `${count} ${count === 1 ? 'session' : 'sessions'}`);
             top += step;
             for (const entry of project.rows) {
                 this.renderRow(chart, plot, layout, entry, project.color, top);
@@ -565,21 +569,44 @@ class DayView {
         this.wirePlot(chart, layout, bottom);
     }
 
-    shortText(value, limit) {
-        const text = String(value).trim().replace(/\s+/g, ' ');
-        const chars = Array.from(text);
-        return chars.length > limit ? chars.slice(0, limit - 1).join('') + '…' : text;
+    timelineLink(chart, layout, left, top, title, className, params) {
+        const name = String(title).trim().replace(/\s+/g, ' ');
+        const caption = `Open ${name} in Interactions in a new tab`;
+        const link = this.svg(chart, 'a', {
+            href: `/interactions.html?${params}`, target: '_blank', rel: 'noopener',
+            class: 'dv-timeline-link', 'aria-label': caption,
+        });
+        this.svg(link, 'title', {}, caption);
+        const width = layout.left - left - 5;
+        this.svg(link, 'rect', { x: left - 2, y: top + 1, width: width + 2, height: 25, rx: 5, fill: 'transparent' });
+        const label = this.svg(link, 'text', { x: left, y: top + 18, class: className });
+        // Measure with the same font as the SVG, without forcing a layout per character.
+        if (!this.measure) this.measure = document.createElement('canvas').getContext('2d');
+        const style = getComputedStyle(label);
+        this.measure.font = `${style.fontWeight} ${style.fontSize} ${style.fontFamily}`;
+        const chars = Array.from(name).slice(0, 100);
+        let low = 0, high = chars.length;
+        while (low < high) {
+            const mid = Math.ceil((low + high) / 2);
+            if (this.measure.measureText(chars.slice(0, mid).join('') + '…').width <= width - 25) low = mid;
+            else high = mid - 1;
+        }
+        const short = chars.slice(0, low).join('');
+        label.textContent = short === name ? name : short + '…';
+        const icon = this.svg(link, 'g', { class: 'dv-launch', transform: `translate(${layout.left - 25} ${top + 6})` });
+        this.svg(icon, 'path', { d: 'M 3 13 L 13 3 M 4 3 H 13 V 12', fill: 'none',
+            stroke: 'currentColor', 'stroke-width': 1.8, 'stroke-linecap': 'round', 'stroke-linejoin': 'round' });
     }
 
     renderRow(chart, plot, layout, { row, children }, projectColor, y) {
         const isChild = row.is_subagent;
         const expandable = children.length && !this.classic && !this.elements.ShowSubagents.checked;
         const expanded = this.expanded.has(this.key(row));
-        const icon = expandable ? (expanded ? '▾ ' : '▸ ') : isChild ? '↳ ' : '';
         const title = this.rowTitle(row);
-        const label = this.svg(chart, 'text', { x: isChild ? 26 : 12, y: y + 16, class: 'dv-row-title' },
-            icon + this.shortText(title, this.classic ? 22 : isChild ? 26 : 28));
         if (expandable) {
+            const label = this.svg(chart, 'g', { class: 'dv-expand' });
+            this.svg(label, 'rect', { x: 0, y, width: 22, height: 26, fill: 'transparent' });
+            this.svg(label, 'text', { x: 6, y: y + 18 }, expanded ? '▾' : '▸');
             const toggle = () => {
                 const key = this.key(row);
                 if (expanded) this.expanded.delete(key);
@@ -591,14 +618,16 @@ class DayView {
             label.setAttribute('aria-expanded', expanded);
             label.dataset.disclosure = this.key(row);
             this.action(label, `${expanded ? 'Hide' : 'Show'} subagents for ${title}`, toggle);
-        } else {
-            this.svg(label, 'title', {}, title);
+        } else if (isChild) {
+            this.svg(chart, 'text', { x: 14, y: y + 18, class: 'dv-row-title' }, '↳');
         }
+        this.timelineLink(chart, layout, isChild ? 32 : 24, y, title, 'dv-row-title',
+            new URLSearchParams({ session: row.session_id, project_id: row.project_id }));
         const color = isChild ? DayView.states.child[1] : projectColor;
         const start = Date.parse(row.start);
         const end = Date.parse(row.end);
         if (end >= layout.start && start <= layout.end) {
-            const background = this.bar(plot, layout, start, end, y + 4, 17, color, this.classic ? .78 : .21);
+            const background = this.bar(plot, layout, start, end, y + 4, 17, color, this.classic ? .88 : .20);
             if (isChild) background.setAttribute('stroke-dasharray', '3 2');
             if (this.classic || !row.segments?.length) {
                 const key = `row-${this.key(row)}`;
@@ -647,10 +676,10 @@ class DayView {
             const color = DayView.states[base][1];
             const cx = Math.max(layout.left + 5, layout.x(start));
             this.svg(group, 'circle', { cx, cy: y + 12, r: 4, stroke: color,
-                'stroke-width': 1.5, fill: state === 'unknown' ? '#fff' : color });
+                'stroke-width': 1.5, fill: state === 'unknown' ? 'var(--white)' : color });
         }
         for (const piece of start < end ? pieces : []) {
-            const parallelState = piece.groups > 1 ? `parallel${Math.min(4, piece.groups)}` : base;
+            const parallelState = `parallel${Math.max(1, Math.min(4, piece.groups))}`;
             let paint = parallel && base !== 'child' ? parallelState : base;
             if (mode === 'waiting' && execution && base !== 'child') {
                 paint = segment.other_inputs > 0 ? 'withInput' : 'noInput';
@@ -658,10 +687,10 @@ class DayView {
             const fade = mode === 'waiting' && base === 'child' && !segment.other_inputs ? .48 : 1;
             // Keep the return band visible even while a trailing child is still executing.
             const barY = state === 'return' ? y + 17 : y + 6;
-            const height = state === 'return' ? 5 : 10;
+            const height = state === 'return' ? 5 : 11;
             const bar = this.bar(group, layout, piece.start, piece.end, barY, height, DayView.states[paint][1], fade);
             if (state === 'blocked') {
-                bar.setAttribute('stroke', '#862632');
+                bar.setAttribute('stroke', 'var(--black)');
                 bar.setAttribute('stroke-dasharray', '2 2');
             }
             if (parallel && piece.groups > 1 && base === 'child') {
@@ -683,15 +712,16 @@ class DayView {
         const x = Math.max(layout.left + 5, Math.min(layout.right - 5, layout.x(time)));
         const interrupted = segment.terminal_kind === 'interrupted';
         const title = interrupted ? 'Interruption' : 'Completion';
-        const color = interrupted ? '#ae2838' : '#116d60';
+        const color = interrupted ? 'var(--red)' : 'var(--black)';
         const marker = this.svg(plot, 'g');
-        this.svg(marker, 'circle', { cx: x, cy: y + 7, r: 6, fill: '#fff', stroke: color });
+        this.svg(marker, 'rect', { x: x - 5, y, width: 10, height: 10, fill: 'transparent' });
         if (interrupted) {
+            this.svg(marker, 'circle', { cx: x, cy: y + 6, r: 5, fill: 'var(--white)' });
             this.svg(marker, 'path', {
                 d: `M ${x - 2.5} ${y + 4.5} l 5 5 m -5 0 l 5 -5`, stroke: color, 'stroke-width': 1.5,
             });
         } else {
-            this.svg(marker, 'rect', { x: x - 2.5, y: y + 4.5, width: 5, height: 5, fill: color });
+            this.svg(marker, 'rect', { x: x - 2.5, y: y + 1, width: 5, height: 5, rx: 1, fill: color, stroke: 'var(--white)', 'stroke-width': 1 });
         }
         this.action(marker, `${title} · ${this.rowTitle(row)}`, () => {
             this.showDetails(key, title, this.rowTitle(row), [
@@ -712,15 +742,15 @@ class DayView {
     }
 
     renderInputs(chart, plot, layout, interventions) {
-        this.svg(chart, 'text', { x: 11, y: 40, class: 'dv-project' }, 'Human activity');
-        this.svg(plot, 'line', { x1: layout.left, x2: layout.right, y1: 36, y2: 36, stroke: '#c4d2e7' });
+        this.svg(chart, 'text', { x: 11, y: 40, class: 'dv-project dv-human' }, 'Human activity');
+        this.svg(plot, 'line', { x1: layout.left, x2: layout.right, y1: 36, y2: 36, stroke: 'var(--dv-grid)' });
         const clusters = [];
         for (const [index, input] of interventions.entries()) {
             const time = Date.parse(input.time);
             if (time < layout.start || time >= layout.end) continue;
             const x = layout.x(time);
             const previous = clusters.at(-1);
-            if (previous && x - previous.x <= 18) previous.entries.push({ input, index });
+            if (previous && x - previous.x <= 25) previous.entries.push({ input, index });
             else clusters.push({ x, entries: [{ input, index }] });
         }
         for (const { x, entries } of clusters) {
@@ -731,9 +761,9 @@ class DayView {
             if (long) {
                 const mixed = !external && entries.some(({ input }) => input.external);
                 this.svg(marker, 'rect', { x: cx - 10, y: 28, width: 20, height: 16, rx: 7,
-                    fill: external ? '#fff' : '#187454', stroke: '#187454', 'stroke-dasharray': mixed ? '3 2' : 'none' });
+                    fill: external ? 'var(--white)' : 'var(--dv-human)', stroke: 'var(--dv-human)', 'stroke-dasharray': mixed ? '3 2' : 'none' });
                 this.svg(marker, 'text', { x: cx, y: 39, 'text-anchor': 'middle', 'font-size': 9,
-                    'font-weight': 700, fill: external ? '#187454' : 'white', 'pointer-events': 'none' },
+                    'font-weight': 700, fill: external ? 'var(--dv-human)' : 'var(--white)', 'pointer-events': 'none' },
                     entries.length > 99 ? '99+' : String(entries.length));
                 const key = `input-${entries[0].index}`;
                 this.action(marker, `${entries.length} human interventions`, () => this.showCluster(entries, key), key);
@@ -744,7 +774,7 @@ class DayView {
                     : input.kind === 'approval' ? `M ${cx-5} 31 h 10 v 10 h -10 Z`
                     : `M ${cx} 30 l 6 6 -6 6 -6 -6 Z`;
                 this.svg(marker, 'path', { d: symbol,
-                    fill: external ? '#fff' : '#187454', stroke: '#187454', 'stroke-width': 1.5 });
+                    fill: external ? 'var(--white)' : 'var(--dv-human)', stroke: 'var(--dv-human)', 'stroke-width': 1.5 });
                 this.action(marker, this.inputTitle(input), () => this.showInput(input, key), key);
             }
         }
@@ -818,12 +848,12 @@ class DayView {
         const y = count => bottom - count * (bottom - plotTop) / ceiling;
         const axis = this.svg(chart, 'g', { class: 'dv-axis', 'aria-hidden': 'true' });
         for (let count = 0; count <= ceiling; count += tick) {
-            this.svg(plot, 'line', { x1: layout.left, x2: layout.right, y1: y(count), y2: y(count), stroke: '#e3eaf4' });
+            this.svg(plot, 'line', { x1: layout.left, x2: layout.right, y1: y(count), y2: y(count), stroke: 'var(--dv-grid)' });
             this.svg(axis, 'text', { x: layout.left - 10, y: y(count), 'dominant-baseline': 'middle',
                 'text-anchor': 'end' }, String(count));
         }
         for (const key of keys) {
-            const color = this.classic ? '#b17b13' : DayView.series[key][1];
+            const color = this.classic ? 'var(--yellow)' : DayView.series[key][1];
             let line = `M ${layout.left} ${y(intervals[0][key] || 0)}`;
             for (const step of intervals) line += ` V ${y(step[key] || 0)} H ${layout.x(step.end)}`;
             if (this.classic || key === 'groups') {
@@ -1000,11 +1030,11 @@ class DayView {
     wirePlot(chart, layout, bottom) {
         const layer = this.svg(chart, 'g', { 'pointer-events': 'none', 'aria-hidden': 'true' });
         const brush = this.svg(layer, 'rect', { x: 0, y: 20, width: 0, height: bottom - 20,
-            fill: '#3e74cf', opacity: .16, visibility: 'hidden' });
-        const line = this.svg(layer, 'line', { y1: 20, y2: bottom, stroke: '#40567c', visibility: 'hidden',
+            fill: 'var(--dodger-blue)', opacity: .16, visibility: 'hidden' });
+        const line = this.svg(layer, 'line', { y1: 20, y2: bottom, stroke: 'var(--dim-gray)', visibility: 'hidden',
             'stroke-dasharray': '3 3' });
-        const box = this.svg(layer, 'rect', { y: 0, width: 86, height: 18, rx: 4, fill: '#233e66', visibility: 'hidden' });
-        const label = this.svg(layer, 'text', { y: 12, 'text-anchor': 'middle', 'font-size': 10, fill: '#fff',
+        const box = this.svg(layer, 'rect', { y: 0, width: 86, height: 18, rx: 4, fill: 'var(--black)', visibility: 'hidden' });
+        const label = this.svg(layer, 'text', { y: 12, 'text-anchor': 'middle', 'font-size': 10, fill: 'var(--white)',
             visibility: 'hidden' });
         this.cursors.push({ line, label, box });
         let drag = null;
