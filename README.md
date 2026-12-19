@@ -17,6 +17,19 @@
 
 ---
 
+## What's new in 0.3.0
+
+How much agent work happens in parallel? Two independent agents running together for ten minutes add **20 minutes of work** in **10 minutes of elapsed time**. Use the two dashboard views together to see when that happens.
+
+- **[Time Intelligence](#reading-time-intelligence)** compares periods, shows how much time the longest turns consume and breaks down token costs by project, main session and subagent. Pick a day in the trend to investigate it.
+- **[Day View](#reading-day-view)** puts human inputs, replies, explicit waits and overlapping work on one timeline. Zoom in, expand subagents or switch back to the classic end-to-end bars.
+- **[Interactions](#filtering-and-sorting-interactions) and [Tags](#tags--classification)** share date presets. Filter conversations by cost, exclude search terms, browse every matching label and mask names for screen sharing.
+- **[Imports](#parser-options) and [multi-machine sync](#multi-machine-setup)** cover Codex tool calls, split ChatGPT exports, improved Cowork discovery and recovery of missing rows with `lav reconcile`.
+
+**Upgrading from 0.2.0?** [Check the Python requirement and upgrade steps](#upgrading-from-020) or read the [full changelog](docs/CHANGELOG.md).
+
+---
+
 ## Want to build your own AI agent?
 
 If LocalAgentViewer sparked your curiosity about AI agents, you might want to go deeper.
@@ -56,7 +69,7 @@ No cloud. No accounts. No external dependencies. Just `pip install` and go.
 | **Claude Code** | JSONL | `~/.claude/projects/` |
 | **Codex** (CLI, Desktop, VS Code, ChatGPT Work Desktop) | JSONL | `~/.codex/sessions/` |
 | **Claude Desktop (Cowork)** | JSONL | `~/Library/Application Support/Claude/local-agent-mode-sessions/` |
-| **ChatGPT** | JSON export | Manual (`conversations.json` from data export) |
+| **ChatGPT** | JSON export | Manual (export folder with `conversations-NNN.json` files or a single `conversations.json`) |
 | **Cowork remote / Claude Code cloud** | JSONL via `claude --teleport` | Session ids from Claude Desktop (`remote-session-spaces.json`, logs) |
 
 > Codex rollouts are attributed to their real surface from
@@ -103,6 +116,7 @@ This installs the core package (zero external dependencies — stdlib only). All
 pip install -e ".[classifiers]"   # AI classification (openai)
 pip install -e ".[qdrant]"        # Semantic search (qdrant-client, openai, anthropic)
 pip install -e ".[mcp]"           # MCP server (fastmcp)
+pip install -e ".[codex]"         # Read compressed Codex history (zstandard)
 pip install -e ".[all]"           # Everything
 ```
 
@@ -119,7 +133,7 @@ cp .env.example .env
 OPENAI_API_KEY=sk-...            # AI classification (lav-classify) + embeddings (lav-index)
 ANTHROPIC_API_KEY=sk-ant-...     # Qdrant KB auto-tagging via Haiku
 QDRANT_URL=http://localhost:6333 # Remote Qdrant server (omit for local file storage)
-CHATGPT_EXPORT_PATH=             # Path to ChatGPT conversations.json
+CHATGPT_EXPORT_PATH=             # Path to a ChatGPT export folder or conversations.json
 CLAUDE_AI_EXPORT_PATH=           # Folder of Anthropic claude.ai export (data-*-batch-0000)
 
 # Auth for CLI (lav) and MCP server (lav-mcp)
@@ -131,6 +145,14 @@ CLAUDE_AI_EXPORT_PATH=           # Folder of Anthropic claude.ai export (data-*-
 # LAV_CLASSIFY_BASE_URL=http://localhost:11434/v1  # Ollama, vLLM, Azure, etc.
 # LAV_CLASSIFY_SYSTEM_PROMPT=/path/to/prompt.txt   # or inline text
 ```
+
+### Upgrading from 0.2.0
+
+1. Use **Python 3.12 or newer** on each machine. If your virtual environment uses an older Python, create a new one and update any service paths.
+2. From the updated checkout, run `python -m pip install -e .` in the environment that runs LAV. Include the same extras you use, for example `python -m pip install -e ".[all]"`. In a multi-machine setup, upgrade agents before the collector.
+3. Restart the LAV services you run. Check **Settings → About** or `GET /api/health` for version `0.3.0`.
+
+Existing databases work without a full reparse. For more precise historical timing, see [Reading Day View](#reading-day-view). Earlier Codex token totals can still be inflated. The per-request fix applies to newly parsed usage. See [LAV-99 in the changelog](docs/CHANGELOG.md) for details.
 
 ## Quick Start
 
@@ -226,6 +248,7 @@ lav-parse --exclude-codex        # skip Codex CLI sessions
 lav-parse --since 2026-06-01     # bounded re-read: widen the window, insert only
 
 lav-parse-chatgpt               # parse ChatGPT export
+lav-parse-chatgpt --file /path/to/export  # read numbered JSON files in order
 lav-parse-chatgpt --full        # full reparse
 ```
 
@@ -336,13 +359,30 @@ Each layer is independent — the core works with just layer 1. Classification a
 
 Choose a period and filters at the top of the dashboard. Bounded date ranges compare against the immediately preceding range of the same length in local calendar days. All-time and open-ended ranges omit the comparison. A day still in progress can change. Select a day in the trend to open the corresponding Day View, then return to the same period.
 
-**P50** is the median observation. **P90** is the duration at or below which at least nine out of ten observations fall. The distribution can show either how often a duration occurs or how much time those observations account for. Try **Recorded only** and **Exclude durations over 24 hours** to see how sensitive the distribution is to estimates and outliers. These controls leave the period totals intact.
+![Time Intelligence with sample data, showing a period comparison, daily trend and duration statistics](docs/screenshots/time-intelligence.png)
+
+In this synthetic example, half the turns took at most **6 minutes** of agent work (the median, **P50**). At least nine in ten took **48 minutes** or less (**P90**). The longest 10% accounted for **47.4% of all work**. A few long turns can dominate the total even when the typical turn is short.
+
+Switch the distribution between the share of observations and the share of total duration. Try **Recorded only** and **Exclude durations over 24 hours** to see how sensitive the distribution is to estimates and outliers. These controls leave the period totals intact.
 
 For **autonomy per input**, divide eligible work by eligible inputs across the period. For **parallelism**, divide agent work by elapsed agent wall-clock time. Both ratios use totals. Time spent at each concurrency level provides the denominator for switches per hour. The results describe logged behavior. They cannot establish productivity, attention or human idle time.
+
+**Reading the cost table.** LAV estimates API costs from token usage in the selected period using the existing model price list (`lav pricing list`), the rate in effect at the time of each call and applicable cache and long-context rates. Your actual bill can differ.
+
+| Column | What it includes |
+|---|---|
+| Parent (USD) | The main sessions' own model calls, including sessions that ran without subagents. |
+| Children (USD) | Calls made by their subagents at any depth, attributed to the main session's project. Ambiguous ownership appears under **Shared descendants**. |
+| Total (USD) | The sum of both columns. Each usage record counts once. |
+| Priced calls | Calls with a matching price out of all recorded calls. For example, 8 of 10 means the total covers eight calls. An unavailable price differs from a known zero cost. |
 
 Known limitations include repeated history in forks (LAV-117), incomplete lifecycle records and possible automation in old user-role messages. Check sample sizes and timing coverage when comparing periods. [Measurement rules and acceptance cases](docs/TIME_INTELLIGENCE.md)
 
 ### Reading Day View
+
+![Day View with sample data, showing the local day's work, overlapping sessions and explicit waits](docs/screenshots/day-view.png)
+
+Opening **18 December** from the example above explains the tallest bar. Independent groups did **15 h 10 min** of work in **9 h 11 min** of agent wall-clock time, averaging **1.65 active groups** while any group was executing.
 
 The strip below **Concurrency** covers the full local day and follows the selected filters. **Agent Waiting for User** counts the time when at least one parent agent was explicitly waiting for input. Two simultaneous waits of ten minutes count as ten minutes and two **Wait episodes**. **Work during waits** shows how much of that time included execution, even by a child. **Parallel execution** measures how long two or more independent groups worked at once.
 
@@ -713,6 +753,7 @@ Single SQLite database with composite primary keys and 4 independent filter dime
 |-------|-----|----------|
 | `interactions` | `(session_id, project_id)` | Sessions with timestamps, cost, model |
 | `messages` | `(session_id, project_id, uuid)` | Individual messages |
+| `session_events` | `(session_id, project_id, event_key)` | Turn boundaries, replies, inputs and wait signals used by both timing views |
 | `token_usage` | `(timestamp, session_id, project_id)` | Per-request token counts |
 | `file_operations` | `(timestamp, session_id, project_id, tool, file_path)` | File reads/writes |
 | `bash_commands` | | Shell commands — all of them, plus the derived `cmd_name` (see note below) |
@@ -749,6 +790,9 @@ local-agent-viewer/
 │   ├── cli.py                     # Unified CLI (lav command)
 │   ├── config.py                  # Paths, ports, runtime config
 │   ├── queries.py                 # SQL queries with 4D filters
+│   ├── session_events.py          # Transcript lifecycle events
+│   ├── time_intelligence.py       # Shared timing model and Day View
+│   ├── period_analysis.py         # Time Intelligence comparisons and distributions
 │   ├── pricing.py                 # Model pricing management + lav-pricing CLI
 │   ├── server.py                  # HTTP server with role-based gating
 │   ├── mcp_server.py              # FastMCP server for AI tool integration
@@ -766,6 +810,8 @@ local-agent-viewer/
 │   │   └── kb_indexer.py           # CLI indexer (reuses SQL metadata)
 │   └── static/                    # Frontend
 │       ├── dashboard.html         # Analytics dashboard (Chart.js)
+│       ├── day-view.js            # Daily timeline and concurrency
+│       ├── time-intelligence.js   # Period analysis and navigation to Day View
 │       ├── interactions.html      # Interaction browser
 │       └── tags.html              # Tag cloud + stats
 ├── scripts/
@@ -779,7 +825,9 @@ local-agent-viewer/
 ├── pyproject.toml                 # Package config + CLI entry points
 ├── utils/services/                # LaunchAgent plists + install script
 └── docs/
-    └── CHANGELOG.md
+    ├── CHANGELOG.md
+    ├── DATA_MODEL.md
+    └── TIME_INTELLIGENCE.md
 ```
 
 ## Requirements

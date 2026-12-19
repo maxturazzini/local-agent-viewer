@@ -4,7 +4,7 @@
 
 Help a person coordinating multiple agents answer four questions. How much work ran concurrently? How quickly did agents reply, and when did people return? How concentrated are long turns? What cost can we attribute to independent agents and their children? Start with a period overview and connect observations to Day View for verification.
 
-Max approved the plan on 19 December 2026 for development, tests and a local commit. The follow-up to LAV-116 uses the existing SQLite database. Fork history can still duplicate work and input counts (LAV-117). Do not assign productivity scores, estimate idle time, or infer savings.
+Introduced in 0.3.0, Time Intelligence shares the Day View timing model (LAV-116) and uses the existing SQLite database. Fork history can still duplicate work and input counts (LAV-117). The metrics describe logged activity. They cannot establish productivity, idle time or savings.
 
 The initial 90-day review found a handful of turns with more than a day of group work. Together they contributed over half of the summed duration of measurable turns in that sample. The median time to reply also varied substantially by evidence tier. Make both effects inspectable. Do not hardcode the sample or silently trim extreme values.
 

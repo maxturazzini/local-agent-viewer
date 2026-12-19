@@ -2,11 +2,30 @@
 
 ## Unreleased
 
-LAV-118: Compare agent work, human response and parallelism across periods in Time Intelligence.
+## 0.3.0 — 2026-12-19
+
+### Highlights
+
+- **Time Intelligence and Day View** connect period comparisons to the underlying session timeline. Compare agent work with elapsed time, inspect P50 and P90, and see when agents explicitly waited for a person. [Explore the two views](../README.md#reading-time-intelligence).
+- **Interactions and Tags** share date presets. Search supports exclusions, the interaction list supports cost ranges and sorting, and Tags lets you browse complete rankings and hide people and client names.
+- **Costs and data quality** improve with per-request Codex usage, nested subagent totals, cache and long-context pricing, and `lav reconcile` for recovering missing rows on collectors.
+- **Imports and search** cover Codex code-mode tools, compressed Codex history, split ChatGPT exports and more Cowork sessions. CLI and MCP searches can find sessions active during a period and filter by origin.
+- **Operations** benefit from faster incremental parsing and entity builds. HTTP MCP clients can send a bearer token in the request header and use the same network allowlist as the LAV server.
+
+### Upgrading
+
+**Python 3.12+ is required**, up from 3.9. Reinstall the package in each service environment and restart the services. Existing databases work immediately. The optional `codex` extra reads compressed history. See the [upgrade steps](../README.md#upgrading-from-020).
+
+Historical timing can be estimated when lifecycle events are missing. Replayed history in forks can inflate time and input counts (LAV-117). The Codex usage fix leaves previously stored token counts unchanged (LAV-99).
+
+### Changes by ticket
+
+LAV-118: Compare agent work, human response and parallelism across periods in [Time Intelligence](TIME_INTELLIGENCE.md).
 - Use the dashboard filters and open a day from the trend. Compare bounded ranges with the preceding period and inspect evidence coverage.
 - Explore turn-level P50 and P90, duration bands, long tails, switching rates by concurrency and cost split between parent and child calls. The distribution controls leave period totals unchanged.
+- Parent and child cost estimates reuse the existing model price list at each call’s timestamp. The **Priced calls** column shows how many recorded calls have a matching rate. See the [cost table guide](../README.md#reading-time-intelligence).
 
-LAV-116: Day View 2.0 tracks human interventions and overlapping agent work.
+LAV-116: [Day View 2.0](../README.md#reading-day-view) tracks human interventions and overlapping agent work.
 - Release checks cover child-only execution, midnight interruptions, partial lifecycle data, unlinked Cowork permission pairs and incomplete waits. Collectors create the lifecycle table at startup. New ChatGPT imports use UTC. Day View reads older ChatGPT timestamps without an offset in the server's local time zone.
 - A compact strip below Concurrency shows daily Agent Waiting for User, Wait episodes, Work during waits and Parallel execution. Overlapping waits count once for elapsed time and separately per parent for episodes.
 - Turn details explain every field, including the distinction between segment duration, reply latency, group elapsed time and agent work. Claude background replies, matched questions and subagent handbacks are now separated when reconstructing historical activity.
@@ -108,23 +127,36 @@ LAV-98: a session's detail understated its cost for three independent reasons: r
 - **Not changed**: Codex costs are still inflated, in the past for good (LAV-99). OpenAI's tier over 272K is not loaded (LAV-100): `input_tokens` does include cached input in the transcripts and LAV stores it net, so the prompt length is right, but many Codex rows are cumulative totals and not single requests. The ticket's estimate of about $3,700 came from those rows.
 - **Known limits**: a session id under two projects counts its children on both copies (53 masters, 8 with children); 52 old masters with no token rows overstate tokens in the list, by counting their children twice; the comparison is count + newest timestamp, so a same-count swap with the same newest row goes unseen.
 
+LAV-97: Document [how native OpenTelemetry data compares with transcript coverage](otel-gap/08-delta-otel-nativo.md).
+
 LAV-96: cache writes were all priced at the 5-minute rate; Claude Code writes the 1-hour cache, which costs 2x input instead of 1.25x.
 - **Symptom**: a teleported turn that Claude Code itself reports at $0.59684 came out at $0.3815 in LAV.
 - **Measured** (274k API messages on the dev node): 1-hour share of cache writes per month 0% (Nov-Dec 2025), 11% (Jan), 98% (Feb), 77% (Mar), 93% (Apr), 100% since May 2026. So one price per model cannot be right.
 - **Fix**: new column `token_usage.cache_creation_1h_tokens` (part of `cache_creation_tokens`), filled by the parser from `usage.cache_creation.ephemeral_1h_input_tokens`, shipped by export/ingest and by the snapshot backfill. Every cost expression in `queries.py` (16) prices it at 2x `input_price_per_mtok`, the rest at `cache_write_price_per_mtok`. No pricing-table change. The same turn now costs $0.59684.
 - **History**: `lav backfill cache-ttl` re-reads the transcripts (Claude Code projects, Cowork audit logs, cowork_remote sessions) and fills the column by `api_message_id`, only where it is 0: idempotent. The collector has no agent transcripts and the sync never updates a row: run `--dump-map FILE` on the agent and `--map FILE` on the collector.
 
+LAV-94: Improve discovery, matching and retry behavior for Cowork remote sessions.
+- Resolve projects from granted folders, then tool paths, falling back to `cowork_default`. Ignore the generic `/mnt/user-data` mount. Save the choice in the sidecar so re-fetches keep the same project.
+- Read teleport failure reasons from the debug file. Missing sessions, empty cloud transcripts and repository-bound sessions stop retrying automatically. Use `--id` to force a retry.
+- Discover additional IDs in Desktop web storage. An ID found only there needs a matching `remote_cowork` digest to avoid importing Remote Control mirrors.
+- Import session IDs and explicit project names with `--cloud-list FILE`. These names take precedence over folder matches. Re-parsing applies the sidecar project to existing rows.
+- In the first test run, 20 of 52 IDs yielded transcripts. The remaining 32 had no cloud transcript (15), no longer existed (9) or required a repository checkout (8). Of 18 additional IDs found in Desktop storage, seven matched a Cowork digest. The cloud list identified another 33 sessions missing from the local inventory.
+
+### Other changes
+
+- `lav-parse-chatgpt --file /path/to/export` reads numbered `conversations-NNN.json` files in order and falls back to `conversations.json`. Single-file imports still work.
+- The classifier documentation now refers to the configured model and backend.
+
+## 0.2.0 — 2026-10-25
+
 LAV-94: Cowork sessions disappeared after 2026-07-31 — they are logged in the cloud now. New source `cowork_remote`, fetched with `claude --teleport`.
 - **Symptom**: `cowork_desktop` stopped at 2026-07-31 (211 sessions). Since then Cowork runs its commands in the Mac's VM but logs transcript and usage on Anthropic's side; the local `audit.jsonl` files receive nothing. The sessions only exist as ids in Claude Desktop's `remote-session-spaces.json` and logs.
-- **Model**: `claude --teleport <id> -p "/cost"`, run from an empty non-git dir, writes the full transcript (Claude Code JSONL, `message.usage` on every answer) without calling the model. `lav-parse-cowork-remote` discovers the ids (spaces file + Desktop logs; `cse_X`, `session_X`, `rcw-x` are one session), teleports the pending ones (`--fetch`), and parses every fetched transcript into the normal tables as source `cowork_remote`, `session_id` = the bare cloud id. Host and user = the machine and user that fetched it. Project = the `cowork_desktop` rule: the first real name among the session's granted folders, else the paths in its cloud tool calls (Read/Write/Edit/Bash and the `remote-devices` tools), else `cowork_default`; resolved at the first fetch and frozen in the sidecar, so a re-fetch never moves a session to a second project row.
+- **Model**: `claude --teleport <id> -p "/cost"`, run from an empty non-git dir, writes the full transcript (Claude Code JSONL, `message.usage` on every answer) without calling the model. `lav-parse-cowork-remote` discovers the ids (spaces file + Desktop logs; `cse_X`, `session_X`, `rcw-x` are one session), teleports the pending ones (`--fetch`), and parses every fetched transcript into the normal tables as source `cowork_remote`, `session_id` = the bare cloud id. Host and user = the machine and user that fetched it; project from the session's granted folders.
 - **What the teleported file gets wrong**: a NEW local `sessionId`, `cwd` rewritten to the teleport dir on every line, and the teleport's own lines (resume notice, `/cost`, any prompt sent) mixed in — one test file held a $0.60 local turn. Only `remoteSourced: true` records are kept; the remote id and folders come from a `.meta.json` sidecar written at fetch time, because the id is not reliably in the file.
 - **Isolation**: the teleport runs only from `~/.local/share/local-agent-viewer/cowork-remote/teleport-cwd/`, and every claude_code dir loop now skips its `~/.claude/projects` slug (`config.is_lav_internal_project_dir`), so a scheduled parse running mid-fetch cannot ingest the file as `claude_code` (append-only: it could never be removed). The fetch moves the transcript out immediately, quarantines anything else found there, runs with a clean env (no `CLAUDECODE`/`CLAUDE_CODE_*`/`ANTHROPIC_*`), a process-group timeout and a lock.
 - **Excluded**: ids of remote-controlled LOCAL sessions (`Remote control enabled` in the logs, `bridgeSessionIds` in Desktop's Code session files) — already in LAV as `claude_code`. On the dev node: 66 ids found, 15 excluded, 49 pending.
 - **Scheduled**: new non-fatal step 4 in `lav-parser.sh`, `--scheduled --max-fetch 3`. It teleports only on the node whose `config.json` has `"cowork_remote_fetch": true`, never a session active in the last 30 min, and parses on every node.
 - **Re-fetch**: a session that Desktop logged activity on after its last fetch is teleported again (after the never-fetched ones). Activity includes the `remote_cowork.*` lines of `claude.ai-web.log`, which carry only `sessionIdDigest` = `sha256(lower("cse_" + id))`: mapped back to known ids, they are the only trace of a session resumed through the `remote-devices` tools (on the test day: 3 sessions touched, 1 visible by id, 2 only by digest, 1 of which has an id never seen in clear). `--refetch-all` re-fetches every fetched session: manual brute force, never scheduled. Cloud lines keep their `uuid` across teleports — checked on a real session: identical uuids and token totals — so the parse adds only the new turns. The new file replaces the stored one only if it holds all its cloud lines; otherwise it is quarantined and the stored one kept.
-- **First run** (dev node, 52 ids): 20 sessions fetched (1.993 messages, ~124M tokens); 15 have no cloud transcript (Desktop Code-tab and Dispatch sessions run on the Mac: the teleport works, the cloud copy is empty), 9 no longer exist (`Session not found`), 8 are Code cloud sessions bound to a repo (`from a checkout of <org>/<repo>`). All 32 are marked permanent and never retried; `--id` forces any of them. `claude -p --teleport` exits 1 with empty stdout/stderr, so the reason is read from its `--debug-file`. `/mnt/user-data` (the cloud VM's output mount) was taken for a project on 4 sessions: now a generic segment, and those 4 rows were deleted and reparsed under `cowork_default` (dev node only, never synced).
-- **Desktop web storage** as a third id source (Chromium LevelDB, snappy-compressed, read with the stdlib): 49 cached ids, 18 unseen in the logs; only those whose digest is in a `remote_cowork` line are fetched (7: 2 fetched, 5 `Session not found`), the other 11 may be Remote Control mirrors and stay excluded.
-- **claude.ai is the only complete list**: 54 Cowork sessions since 07-14 vs 21 known to the Mac; the other 33 were fetched from ids read on claude.ai (Cowork list until 10-05, then chats carrying `workspace_session_id`, after Cowork was merged into chats). `--cloud-list FILE` feeds that list (ids + claude.ai project names, which win over the folder rule: 7 sessions moved to `Cliente ROSSI`, `Evals`, `downloads`, `test`). Rows follow the sidecar's project, so a project fix propagates by rsync + parse.
 - **Not propagated by sync**: sessions keep their original (old) timestamps and sit behind the collector's export cursor. Copy `cowork-remote/sessions/` to the collector and run `lav-parse-cowork-remote` there.
 - **Not in this change**: subagent transcripts (counted, not parsed), the 1-hour cache-write price (LAV prices every cache write at the 5-minute rate; the teleport's own `cost-state` only reconciles at 2x input).
 - **UI**: "Cowork Remote" label; the session column now uses `shortenSessionId()` (cloud ids showed `session_` on every row; ChatGPT rows now show the id part instead of `chatgpt:`).
