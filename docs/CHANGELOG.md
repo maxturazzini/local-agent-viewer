@@ -3,6 +3,7 @@
 ## Unreleased
 
 LAV-116: Day View 2.0 tracks human interventions and overlapping agent work.
+- The legend distinguishes yellow User Response Time from orange Agent Waiting for User, alongside Agent Execution Time and Subagent Execution Time.
 - The Privacy switch masks activity and subagent titles in all timeline modes, details, hover text and accessible labels. It starts on and remembers the choice locally. Project names remain visible.
 - Day View shares the dashboard palette, metric cards and chart containers. The dark green human activity lane keeps the counts legible. Only the arrow beside a project or activity opens Interactions in a new tab. Transcripts and cost tables remain available when Chart.js cannot load.
 - Each summary and legacy metric has an information button. Autonomy per input includes a worked example and the number of eligible inputs for the selected day.

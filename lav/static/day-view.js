@@ -2,15 +2,15 @@ class DayView {
     static palette = ['var(--deep-sky-blue)', 'var(--yellow)', 'var(--spring-green)',
         'var(--light-pink)', 'var(--lilla)', 'var(--orange)', 'var(--dodger-blue)', 'var(--dark-gray)'];
     static states = {
-        execution: ['Execution', 'var(--dodger-blue)',
+        execution: ['Agent Execution Time', 'var(--dodger-blue)',
             'Time the agent or its subagents spent working on a request, including tool calls. Overlapping work within the group counts once.'],
-        return: ['Response to return', 'var(--yellow)',
+        return: ['User Response Time', 'var(--yellow)',
             'From the agent’s reply to your next message in the same session. This can include breaks or work elsewhere. If you never return, no yellow bar appears.'],
-        blocked: ['Explicitly blocked', 'var(--orange)',
+        blocked: ['Agent Waiting for User', 'var(--orange)',
             'The agent paused for an answer or permission. The log shows when it asked and when the wait ended. A subagent may still be working.'],
         unknown: ['Unknown', 'var(--dim-gray)',
             'The log has too little information to measure this turn. A hollow dot marks the request and its duration stays out of averages.'],
-        child: ['Subagent execution', 'var(--lilla)',
+        child: ['Subagent Execution Time', 'var(--lilla)',
             'Work delegated by a parent agent. A subagent can keep running after the parent replies.'],
         parallel1: ['1 active group', 'var(--dv-parallel-one)',
             'One independent group is working. It can include multiple subagents.'],
@@ -280,7 +280,7 @@ class DayView {
             + (this.classic ? '' : ` · ${estimated} estimated turns · ${unknown} unresolved`);
         const hints = {
             activity: 'Select a marker or interval for details. Drag across the chart to zoom.',
-            waiting: 'Highlights response-to-return time and explicit blocks.',
+            waiting: 'Yellow shows time until your next message. Orange shows when the agent needed your input to continue.',
             parallelism: 'Highlights execution while multiple session groups are active.',
             classic: 'Session spans and overlap use legacy message-based statistics.',
         };
@@ -971,7 +971,7 @@ class DayView {
         this.highlightRange = [Date.parse(segment.start), Date.parse(segment.end)];
         const title = DayView.states[state][0];
         const fields = [
-            ['Lead time', 'lead_sec'], ['Response time', 'response_sec'], ['Return time', 'return_sec'],
+            ['Lead time', 'lead_sec'], ['Agent response time', 'response_sec'], ['User Response Time', 'return_sec'],
             ['Cycle time', 'cycle_sec'], ['Autonomy', 'autonomy_sec'],
         ];
         this.showDetails(key, `${title} · ${segment.confidence}`, this.rowTitle(row), [
