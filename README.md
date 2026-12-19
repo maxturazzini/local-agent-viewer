@@ -333,6 +333,8 @@ Each layer is independent — the core works with just layer 1. Classification a
 
 ### Reading Day View
 
+The strip below **Concurrency** covers the full local day and follows the selected filters. **Agent Waiting for User** counts the time when at least one parent agent was explicitly waiting for input. Two simultaneous waits of ten minutes count as ten minutes and two **Wait episodes**. **Work during waits** shows how much of that time included execution, even by a child. **Parallel execution** measures how long two or more independent groups worked at once.
+
 **Privacy** next to **Show subagents** replaces activity and subagent titles with numbered labels throughout Day View. It starts on and remembers your preference in this browser. Project names remain visible. Opening a conversation in Interactions shows the original transcript.
 
 Hover, focus or tap the **ⓘ** beside a metric or a timeline legend label for its definition. Press Escape or tap elsewhere to close the explanation.

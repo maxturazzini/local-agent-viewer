@@ -360,9 +360,15 @@ def _curve(lo, hi, tracks):
                 changes[b][name] -= 1
     levels = Counter(dict.fromkeys(tracks, 0))
     points, distribution = {}, Counter()
+    waiting = work_during_wait = 0.0
     prev = lo
     for t, delta in sorted(changes.items()):
-        distribution[levels['groups']] += t - prev
+        elapsed = t - prev
+        distribution[levels['groups']] += elapsed
+        if levels['blocked']:
+            waiting += elapsed
+            if levels['groups']:
+                work_during_wait += elapsed
         levels.update(delta)
         points[t] = dict(levels)
         prev = t
@@ -370,6 +376,11 @@ def _curve(lo, hi, tracks):
     peak = points[peak_at]['groups']
     return points, {
         'peak': peak, 'peak_at': _iso(peak_at) if peak else None,
+        # Each root's waits have already been merged and clipped to the local day.
+        'agent_waiting_for_user_sec': round(waiting, 3),
+        'wait_episodes': len(tracks['blocked']),
+        'work_during_wait_sec': round(work_during_wait, 3),
+        'parallel_execution_sec': round(sum(v for k, v in distribution.items() if k >= 2), 3),
         'concurrency_seconds': {str(k): round(v, 3) for k, v in distribution.items() if v},
     }
 

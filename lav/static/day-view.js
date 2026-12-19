@@ -298,6 +298,7 @@ class DayView {
             classic: 'Session spans and overlap use legacy message-based statistics.',
         };
         ui.Hint.textContent = hints[ui.Mode.value];
+        this.renderDayTotals(metrics);
         this.renderCoverage(analysis);
         this.renderLegend();
         this.renderCharts();
@@ -327,16 +328,31 @@ class DayView {
         }));
     }
 
-    definitions(values) {
+    definitions(values, idPrefix = 'dv-detail') {
         const list = this.html('dl', '', 'dv-definitions');
         for (const [label, value, explanation] of values) {
             const item = this.html('div');
             const heading = this.html('dt', label);
-            if (explanation) heading.append(this.infoButton(label, 'dv-detail-' + list.childElementCount, explanation));
+            if (explanation) heading.append(this.infoButton(label, idPrefix + '-' + list.childElementCount, explanation));
             item.append(heading, this.html('dd', String(value ?? '—')));
             list.append(item);
         }
         return list;
+    }
+
+    renderDayTotals(metrics) {
+        const host = this.elements.DayTotals;
+        const duration = seconds => this.duration(seconds, true);
+        host.replaceChildren(this.definitions([
+            ['Agent Waiting for User', metrics.wait_episodes === 0 ? 'None logged' : duration(metrics.agent_waiting_for_user_sec),
+                'Time today when at least one parent agent was blocked on a question or approval. Two agents waiting through the same ten minutes count as ten minutes. Yellow response gaps are excluded.'],
+            ['Wait episodes', metrics.wait_episodes,
+                'Continuous waits per parent agent during the selected day. If two agents wait at once, each contributes one episode. Only waits with timing evidence count.'],
+            ['Work during waits', duration(metrics.work_during_wait_sec),
+                'Part of the waiting time when at least one agent was still working. This can include a subagent of the waiting parent. Overlaps count once.'],
+            ['Parallel execution', duration(metrics.parallel_execution_sec),
+                'Time with at least two independent groups working simultaneously. A parent and its subagents form one group. All four figures use the full selected day, even when zoomed in.'],
+        ], 'dv-total'));
     }
 
     renderCoverage({ coverage, metrics }) {

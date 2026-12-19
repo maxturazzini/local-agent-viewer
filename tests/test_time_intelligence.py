@@ -119,6 +119,40 @@ class Activity(unittest.TestCase):
         self.assertTrue(any(p['blocked'] == 1 for p in day['analysis']['concurrency']))
         self.assertIn('approval', [i['kind'] for i in day['analysis']['interventions']])
 
+    def test_day_totals_merge_simultaneous_waits_across_groups(self):
+        for sid in ('A', 'B'):
+            self.session(sid)
+            self.run_turn(sid, 540, 560, True)
+            self.event(sid, 545, 'wait_start')
+            self.event(sid, 555, 'wait_end')
+        self.session('child', parent='A')
+        self.run_turn('child', 547, 549)
+        self.session('C', project=2)
+        self.run_turn('C', 548, 552)
+        totals = self.day()['analysis']['metrics']
+        self.assertEqual(totals['agent_waiting_for_user_sec'], 600)
+        self.assertEqual(totals['wait_episodes'], 2)
+        self.assertEqual(totals['work_during_wait_sec'], 300)
+        self.assertEqual(totals['parallel_execution_sec'], 660)
+        only_a_b = self.day(project_id=1)['analysis']['metrics']
+        self.assertEqual(only_a_b['work_during_wait_sec'], 120)
+        self.assertEqual(only_a_b['parallel_execution_sec'], 600)
+
+    def test_day_totals_clip_waits_and_ignore_response_gaps(self):
+        self.session('A')
+        self.run_turn('A', -10, 10, True)
+        self.event('A', -5, 'wait_start')
+        self.event('A', 3, 'wait_end')
+        self.msg('A', 45)
+        totals = self.day()['analysis']['metrics']
+        self.assertEqual(totals['agent_waiting_for_user_sec'], 180)
+        self.assertEqual(totals['wait_episodes'], 1)
+        self.assertEqual(totals['work_during_wait_sec'], 0)
+        self.assertEqual(totals['parallel_execution_sec'], 0)
+        empty = self.day(project_id=2)['analysis']['metrics']
+        self.assertEqual(empty['agent_waiting_for_user_sec'], 0)
+        self.assertEqual(empty['wait_episodes'], 0)
+
     def test_legacy_partial_turn_and_injections(self):
         self.db.execute('DROP TABLE session_events')
         self.session('A')
