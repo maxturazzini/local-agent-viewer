@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+LAV-34: Simplify the Interactions table and restore the transcript close icon in WebKit.
+- Project names keep a small color dot. Classifications and numeric columns use neutral text, with aligned digits for token counts, costs and message counts.
+- Sensitivity initials show their full labels on hover, keyboard focus or tap. Opening a transcript still shows the full rating in its classification panel.
+- The close icon has an explicit size in both the dock and popup. A saved dock width now fits smaller windows. The Columns menu stays on screen when the filters wrap.
+
 ## 0.3.0 — 2026-12-19
 
 ### Highlights

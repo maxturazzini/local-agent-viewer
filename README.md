@@ -93,7 +93,7 @@ No cloud. No accounts. No external dependencies. Just `pip install` and go.
   <img src="docs/screenshots/lav2_redacted.png" width="80%" alt="Dashboard — subagent usage, MCP tool distribution" />
 </p>
 <p align="center">
-  <img src="docs/screenshots/lav3_redacted.png" width="80%" alt="Interactions — list with classification badges, cost, and duration" />
+  <img src="docs/screenshots/interactions.png" width="100%" alt="Interactions with sample data, project dots, sensitivity initials and the Restricted tooltip" />
 </p>
 
 </details>
@@ -422,6 +422,8 @@ Dashboard, Interactions and Tags share one date menu. Choose **Today**, **Last 7
 
 ### Filtering and sorting Interactions
 
+- Select a project name beside its colored dot to filter the list. **Columns** lets you hide individual fields. Your browser remembers the selection and any column widths you resize.
+- **Sens** shows **P** (Public), **I** (Internal), **C** (Confidential) or **R** (Restricted). A dash means no rating is available. Hover, focus or tap an initial to see the full label. Press Escape or tap elsewhere to dismiss it. The transcript's classification panel keeps the full label.
 - **Cost** opens a two-handle USD slider. Drag either handle or type exact amounts and choose **Apply**. Both limits include the displayed cents. Leave the maximum empty for no upper limit. **Any cost** removes only this filter.
 - Select any column heading to sort the full result set. Select it again to reverse the order. On narrow screens use **Sort by**. **Clear** restores newest first and clears the cost and search filters.
 - In **Search**, `workshop -codex` finds conversations with “workshop” and excludes those containing the word “codex” in any indexed message. Use `-codex` alone, combine exclusions like `-codex -chatgpt`, or exclude a phrase with `-"weekly report"`. To filter by the application that produced the session, use **Source**.
