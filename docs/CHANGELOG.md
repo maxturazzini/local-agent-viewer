@@ -3,7 +3,7 @@
 ## Unreleased
 
 LAV-116: Day View 2.0 tracks human interventions and overlapping agent work.
-- Day View shares the dashboard palette, metric cards and chart containers. The dark green human activity lane keeps the counts legible. Project and activity labels open the filtered Interactions list or the exact conversation in a new tab. Transcripts and cost tables remain available when Chart.js cannot load.
+- Day View shares the dashboard palette, metric cards and chart containers. The dark green human activity lane keeps the counts legible. Only the arrow beside a project or activity opens Interactions in a new tab. Transcripts and cost tables remain available when Chart.js cannot load.
 - Each summary and legacy metric has an information button. Autonomy per input includes a worked example and the number of eligible inputs for the selected day.
 - Hover, focus or tap the timeline legend to see what each color, pattern and marker means. The concurrency series also explain what they count.
 - Explore Activity, Waiting, Parallelism and the classic end-to-end timeline. Zoom the linked charts, expand subagents, inspect off-filter markers and jump to a message in Interactions.

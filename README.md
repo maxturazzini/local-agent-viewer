@@ -335,7 +335,7 @@ Each layer is independent — the core works with just layer 1. Classification a
 
 Hover, focus or tap the **ⓘ** beside a metric or a timeline legend label for its definition. Press Escape or tap elsewhere to close the explanation.
 
-Select a project name to open its filtered Interactions list in a new tab. Select an activity title to open its conversation. The **↗** appears on hover or keyboard focus and stays visible on touch devices. The separate **▸** expands subagents without leaving Day View.
+Hover over a project or activity name, then select **↗** to open the filtered Interactions list or the conversation in a new tab. Only the arrow opens a tab. It also appears on keyboard focus and stays visible on touch devices. The separate **▸** expands subagents without leaving Day View.
 
 Two independent groups running together for ten minutes contribute **10 minutes of Agent wall-clock** and **20 minutes of Agent work**. **Autonomy per input** divides the full work of measurable human-initiated turns started that day by their eligible inputs. Its tooltip shows both figures. Scheduled jobs count toward daily work only, and turns continuing after midnight contribute their full duration to the starting day's autonomy average.
 

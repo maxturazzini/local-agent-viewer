@@ -74,10 +74,9 @@
 .dv-human { fill: var(--dv-human); }
 .dv-expand { fill: var(--dodger-blue); }
 .dv-timeline-link { cursor: pointer; color: var(--dodger-blue); }
-.dv-timeline-link:is(:hover, :focus) text { fill: var(--dodger-blue); text-decoration: underline; }
-.dv-timeline-link:is(:hover, :focus) rect { fill: var(--dodger-blue); fill-opacity: .06; }
+.dv-timeline-link:is(:hover, :focus) rect { fill: var(--dodger-blue); fill-opacity: .10; }
 .dv-launch { opacity: 0; transition: opacity .12s; }
-.dv-timeline-link:is(:hover, :focus) .dv-launch { opacity: 1; }
+.dv-timeline-label:is(:hover, :focus-within) .dv-launch { opacity: 1; }
 @media (hover: none) { .dv-launch { opacity: 1; } }
 .dv-row-title { fill: var(--black); font-size: 12px; }
 .dv-interactive { cursor: pointer; }

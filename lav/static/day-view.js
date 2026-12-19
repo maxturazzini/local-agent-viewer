@@ -556,7 +556,7 @@ class DayView {
                 rx: 4, fill: project.color, opacity: .10 });
             this.svg(backgrounds, 'rect', { x: 0, y: top + 2, width: 5, height: step - 5, rx: 1.5, fill: project.color });
             const params = new URLSearchParams({ project: project.name });
-            this.timelineLink(chart, layout, 13, top, project.name, 'dv-project', params);
+            this.timelineLabel(chart, layout, 13, top, project.name, 'dv-project', params);
             const count = project.rows.length;
             this.svg(chart, 'text', { x: layout.right, y: top + 18, 'text-anchor': 'end',
                 class: 'dv-count' }, `${count} ${count === 1 ? 'session' : 'sessions'}`);
@@ -569,17 +569,13 @@ class DayView {
         this.wirePlot(chart, layout, bottom);
     }
 
-    timelineLink(chart, layout, left, top, title, className, params) {
+    timelineLabel(chart, layout, left, top, title, className, params) {
         const name = String(title).trim().replace(/\s+/g, ' ');
-        const caption = `Open ${name} in Interactions in a new tab`;
-        const link = this.svg(chart, 'a', {
-            href: `/interactions.html?${params}`, target: '_blank', rel: 'noopener',
-            class: 'dv-timeline-link', 'aria-label': caption,
-        });
-        this.svg(link, 'title', {}, caption);
-        const width = layout.left - left - 5;
-        this.svg(link, 'rect', { x: left - 2, y: top + 1, width: width + 2, height: 25, rx: 5, fill: 'transparent' });
-        const label = this.svg(link, 'text', { x: left, y: top + 18, class: className });
+        const group = this.svg(chart, 'g', { class: 'dv-timeline-label' });
+        const arrowX = layout.left - 29;
+        // Keep hover continuous from the title to the separate arrow link.
+        this.svg(group, 'rect', { x: left, y: top + 1, width: arrowX - left, height: 25, fill: 'transparent' });
+        const label = this.svg(group, 'text', { x: left, y: top + 18, class: className });
         // Measure with the same font as the SVG, without forcing a layout per character.
         if (!this.measure) this.measure = document.createElement('canvas').getContext('2d');
         const style = getComputedStyle(label);
@@ -588,12 +584,21 @@ class DayView {
         let low = 0, high = chars.length;
         while (low < high) {
             const mid = Math.ceil((low + high) / 2);
-            if (this.measure.measureText(chars.slice(0, mid).join('') + '…').width <= width - 25) low = mid;
+            if (this.measure.measureText(chars.slice(0, mid).join('') + '…').width <= arrowX - left - 3) low = mid;
             else high = mid - 1;
         }
         const short = chars.slice(0, low).join('');
         label.textContent = short === name ? name : short + '…';
-        const icon = this.svg(link, 'g', { class: 'dv-launch', transform: `translate(${layout.left - 25} ${top + 6})` });
+        if (short !== name) this.svg(label, 'title', {}, name);
+
+        const caption = `Open ${name} in Interactions in a new tab`;
+        const link = this.svg(group, 'a', {
+            href: `/interactions.html?${params}`, target: '_blank', rel: 'noopener',
+            class: 'dv-timeline-link', 'aria-label': caption,
+        });
+        this.svg(link, 'title', {}, caption);
+        this.svg(link, 'rect', { x: arrowX, y: top + 1, width: 24, height: 25, rx: 5, fill: 'transparent' });
+        const icon = this.svg(link, 'g', { class: 'dv-launch', transform: `translate(${arrowX + 4} ${top + 6})` });
         this.svg(icon, 'path', { d: 'M 3 13 L 13 3 M 4 3 H 13 V 12', fill: 'none',
             stroke: 'currentColor', 'stroke-width': 1.8, 'stroke-linecap': 'round', 'stroke-linejoin': 'round' });
     }
@@ -621,7 +626,7 @@ class DayView {
         } else if (isChild) {
             this.svg(chart, 'text', { x: 14, y: y + 18, class: 'dv-row-title' }, '↳');
         }
-        this.timelineLink(chart, layout, isChild ? 32 : 24, y, title, 'dv-row-title',
+        this.timelineLabel(chart, layout, isChild ? 32 : 24, y, title, 'dv-row-title',
             new URLSearchParams({ session: row.session_id, project_id: row.project_id }));
         const color = isChild ? DayView.states.child[1] : projectColor;
         const start = Date.parse(row.start);
