@@ -174,12 +174,16 @@ def get_kb_indexer():
 # DB CONNECTIONS
 # ===========================================================================
 
-def get_read_connection() -> Optional[sqlite3.Connection]:
+def get_read_connection(*, read_only_file=False) -> Optional[sqlite3.Connection]:
     """Get a read-only connection to the unified DB."""
     if not UNIFIED_DB_PATH.exists():
         return None
-    conn = sqlite3.connect(str(UNIFIED_DB_PATH))
-    conn.execute("PRAGMA journal_mode=WAL")
+    if read_only_file:
+        # Also works on read-only historical snapshots. Never change their journal mode.
+        conn = sqlite3.connect(UNIFIED_DB_PATH.resolve().as_uri() + "?mode=ro", uri=True)
+    else:
+        conn = sqlite3.connect(str(UNIFIED_DB_PATH))
+        conn.execute("PRAGMA journal_mode=WAL")
     conn.execute("PRAGMA query_only=ON")
     conn.execute("PRAGMA busy_timeout=5000")
     return conn
@@ -195,7 +199,7 @@ def get_write_connection() -> sqlite3.Connection:
 # RESOLVE IDS from query params
 # ===========================================================================
 
-def resolve_ids(conn, params, *, strict=False):
+def resolve_ids(conn, params, *, strict=False, verify_ids=False):
     """Resolve project/user/host query params to integer IDs.
 
     Accepts both names (project=miniMe) and IDs (project_id=5).
@@ -216,6 +220,8 @@ def resolve_ids(conn, params, *, strict=False):
             dimension_id = int(value)
             if strict and dimension_id >= 2**63:
                 raise ValueError(f"{id_key} exceeds the supported range")
+            if verify_ids and not conn.execute(f"SELECT 1 FROM {table} WHERE id=?", (dimension_id,)).fetchone():
+                raise ValueError(f"Unknown {id_key}")
             result[id_key] = dimension_id
         else:
             label = params.get(name, [None])[0]
@@ -842,6 +848,40 @@ class APIHandler(SimpleHTTPRequestHandler):
                 })
             finally:
                 conn.close()
+            return
+
+        # ==== TIME INTELLIGENCE ====
+
+        if path == "/api/time-intelligence":
+            from lav.period_analysis import get_period_analysis
+
+            params = parse_qs(parsed.query, keep_blank_values=True)
+            allowed = {"start", "end", "tz", "client", "project", "project_id",
+                       "user", "user_id", "host", "host_id"}
+            if (params.keys() - allowed or any(len(v) != 1 or not v[0].strip() for v in params.values())
+                    or any(k in params and k + "_id" in params for k in ("project", "host", "user"))):
+                self.send_error(400, "Invalid or repeated Time Intelligence parameters")
+                return
+            conn = get_read_connection(read_only_file=True)
+            if not conn:
+                self.send_error(404, "No database")
+                return
+            try:
+                conn.execute("BEGIN")
+                ids = resolve_ids(conn, params, strict=True, verify_ids=True)
+                source = params.get("client", [None])[0]
+                if source and not conn.execute(
+                        "SELECT 1 FROM session_sources WHERE source=? LIMIT 1", (source,)).fetchone():
+                    raise ValueError("Unknown client")
+                result = get_period_analysis(
+                    conn, params.get("start", [None])[0], params.get("end", [None])[0],
+                    tz=params.get("tz", ["UTC"])[0], client_source=source, **ids)
+            except (ValueError, OverflowError) as exc:
+                self.send_error(400, explain=str(exc))
+                return
+            finally:
+                conn.close()
+            self.send_json(result)
             return
 
         # ==== DAY VIEW ====

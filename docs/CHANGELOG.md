@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+LAV-118: Compare agent work, human response and parallelism across periods in Time Intelligence.
+- Use the dashboard filters and open a day from the trend. Compare bounded ranges with the preceding period and inspect evidence coverage.
+- Explore turn-level P50 and P90, duration bands, long tails, switching rates by concurrency and cost split between parent and child calls. The distribution controls leave period totals unchanged.
+
 LAV-116: Day View 2.0 tracks human interventions and overlapping agent work.
 - Release checks cover child-only execution, midnight interruptions, partial lifecycle data, unlinked Cowork permission pairs and incomplete waits. Collectors create the lifecycle table at startup. New ChatGPT imports use UTC. Day View reads older ChatGPT timestamps without an offset in the server's local time zone.
 - A compact strip below Concurrency shows daily Agent Waiting for User, Wait episodes, Work during waits and Parallel execution. Overlapping waits count once for elapsed time and separately per parent for episodes.

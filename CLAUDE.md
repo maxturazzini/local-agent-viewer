@@ -167,6 +167,8 @@ Vanilla HTML/JS/CSS + Chart.js CDN. Three pages: dashboard, interactions list, t
 
 **LAV-116 Day View** uses `day-view.js` and `day-view.css`. Browser requests opt into `analysis=activity` and send their IANA timezone. Keep the UTC shape for legacy callers. `lav/time_intelligence.py` reconstructs groups before local clipping. `lav/session_events.py` preserves lifecycle and context evidence through parsing, backfill, sync and reconciliation. The shared engine must also read pre-migration DBs. See [timing model](docs/DATA_MODEL.md#8-day-view-timing-lav-116).
 
+**LAV-118 Time Intelligence** uses the lazy `/api/time-intelligence` endpoint and `time-intelligence.js`. Keep metrics aligned with Day View. Count root turns by start date, combine whole-turn samples for percentiles and recompute ratios from summed numerators and denominators. Use clipped interval unions for elapsed time. The human cycle skips automatic restarts. See [specification and regression cases](docs/TIME_INTELLIGENCE.md).
+
 ### Environment & config
 
 - `.env` in project root — loaded by `lav/__init__.py` via `os.environ.setdefault`

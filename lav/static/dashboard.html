@@ -1064,6 +1064,7 @@
     </style>
     <link rel="stylesheet" href="date-picker.css">
     <link rel="stylesheet" href="day-view.css">
+    <link rel="stylesheet" href="time-intelligence.css">
     <script src="date-picker.js"></script>
 </head>
 <body>
@@ -1191,6 +1192,7 @@
         <div class="tab" data-tab="users">Users</div>
         <div class="tab" data-tab="kb" style="background: linear-gradient(135deg, rgba(0,211,93,0.1), rgba(0,75,255,0.1));">Knowledge Base</div>
         <div class="tab" data-tab="costintel">Cost Intelligence</div>
+        <button type="button" class="tab ti-tab" data-tab="timeintel" aria-controls="timeintel" aria-pressed="false">Time Intelligence</button>
         <div class="tab" data-tab="dayview">Day View</div>
     </div>
 
@@ -1675,11 +1677,82 @@
         </div>
     </div>
 
+    <!-- ===== TIME INTELLIGENCE TAB ===== -->
+    <section id="timeintel" class="tab-content" aria-labelledby="tiTitle">
+        <header class="ti-header">
+            <h2 id="tiTitle" tabindex="-1">Time Intelligence</h2>
+            <div id="tiPeriod" class="ti-period" hidden></div>
+        </header>
+        <p id="tiStatus" class="ti-status" role="status" hidden></p>
+        <button type="button" class="ti-button" id="tiRetry" hidden>Retry</button>
+        <div id="tiContent" hidden>
+            <div id="tiCards" class="stats-grid dv-cards ti-cards" aria-label="Period summary"></div>
+            <details class="ti-evidence">
+                <summary id="tiCoverageLabel"></summary>
+                <p id="tiCoverageNote"></p>
+                <ul id="tiCoverageDefinitions" class="ti-evidence-definitions" aria-label="Timing evidence definitions"></ul>
+                <p>Historical timings can be estimated from message gaps. Unknown durations stay out of time-based calculations. Replayed fork history can inflate work and input counts.</p>
+            </details>
+
+            <section class="chart-container ti-panel" aria-labelledby="tiDailyTitle">
+                <header class="ti-panel-header">
+                    <h3 class="chart-title" id="tiDailyTitle">Daily trend</h3>
+                    <label class="ti-field">Metric
+                        <select class="filter-select" id="tiDailyMetric"></select>
+                    </label>
+                </header>
+                <div id="tiTrend"></div>
+            </section>
+
+            <section class="chart-container ti-panel" aria-labelledby="tiDistributionTitle">
+                <header class="ti-panel-header">
+                    <h3 class="chart-title" id="tiDistributionTitle">Turn duration distributions</h3>
+                    <label class="ti-field">Duration
+                        <select class="filter-select" id="tiDistributionMetric"></select>
+                    </label>
+                </header>
+                <p id="tiDistributionNote" class="ti-note"></p>
+                <fieldset class="ti-distribution-controls">
+                    <legend>Distribution filters</legend>
+                    <span class="ti-field"><label><input id="tiRecorded" type="checkbox"> Recorded only</label><span id="tiRecordedHelp"></span></span>
+                    <span class="ti-field"><label><input id="tiBounded" type="checkbox"> Exclude durations over 24 hours</label><span id="tiBoundedHelp"></span></span>
+                    <span class="ti-field">
+                        <label class="ti-field">Bar scale
+                            <select class="filter-select" id="tiBandScale">
+                                <option value="count">Share of observations</option>
+                                <option value="time">Share of duration</option>
+                            </select>
+                        </label>
+                        <span id="tiScaleHelp"></span>
+                    </span>
+                </fieldset>
+                <div id="tiDistribution"></div>
+            </section>
+
+            <section class="chart-container ti-panel" aria-labelledby="tiConcurrencyTitle">
+                <header class="ti-panel-header">
+                    <h3 class="chart-title" id="tiConcurrencyTitle">Concurrent agent groups</h3>
+                </header>
+                <p class="ti-note">A parent and its children count as one group. Switch rates divide switches by elapsed hours at each level. Zero groups means no matching agent was working at that moment.</p>
+                <div id="tiConcurrency"></div>
+            </section>
+
+            <section class="chart-container ti-panel" aria-labelledby="tiCostsTitle">
+                <header class="ti-panel-header">
+                    <h3 class="chart-title" id="tiCostsTitle">Estimated cost</h3>
+                </header>
+                <p class="ti-note">Estimates use recorded token usage and available model prices. Parent and child usage are assigned to the parent’s project, even when a child runs in another project.</p>
+                <div id="tiCosts"></div>
+            </section>
+        </div>
+    </section>
+
     <!-- ===== DAY VIEW TAB ===== -->
     <div id="dayview" class="tab-content">
         <header class="dv-header">
             <h2>Day View</h2>
             <div class="dv-date-controls" aria-label="Day navigation">
+                <button type="button" class="dv-btn" id="timeIntelBack" hidden>Back to Time Intelligence</button>
                 <button type="button" class="dv-btn" id="dvPrev" aria-label="Previous day">←</button>
                 <input type="date" id="dvDate" class="dv-date" aria-label="Day View date">
                 <button type="button" class="dv-btn" id="dvNext" aria-label="Next day">→</button>
@@ -1763,6 +1836,7 @@
     </div>
 
     <script src="day-view.js"></script>
+    <script src="time-intelligence.js"></script>
     <script>
     // ===== CONFIGURATION =====
     const API_BASE = (window.location.origin && window.location.origin !== 'null')
@@ -2078,6 +2152,11 @@
         // so this is the only place the Tools cache has to be invalidated.
         toolsState.data = null;
         toolsState.drill = {};
+        if (document.getElementById('timeintel').classList.contains('active')) {
+            initTimeIntelligence();
+        } else {
+            timeIntelligence?.invalidate();
+        }
         loadDashboardData();
     }
 
@@ -2156,18 +2235,23 @@
             const statusEl = document.getElementById('syncStatus');
 
             if (status.running) {
+                syncBtn.classList.add('syncing');
                 statusEl.textContent = `Syncing ${status.scope || ''}... ${status.progress || ''}`;
                 statusEl.classList.add('active-sync');
                 setTimeout(pollSyncStatus, 2000);
             } else {
+                const finishedSync = syncBtn.classList.contains('syncing');
                 syncBtn.classList.remove('syncing');
                 statusEl.classList.remove('active-sync');
                 statusEl.textContent = (status.last_completed || status.last_sync)
                     ? `Last sync: ${new Date(status.last_completed || status.last_sync).toLocaleString()}`
                     : 'Last sync: --';
-                // Refresh data after sync completes
-                initFilters();
-                loadDashboardData();
+                if (finishedSync) {
+                    timeIntelligence?.invalidate();
+                    if (document.getElementById('timeintel').classList.contains('active')) initTimeIntelligence();
+                    initFilters();
+                    loadDashboardData();
+                }
             }
         } catch {
             syncBtn.classList.remove('syncing');
@@ -2182,17 +2266,24 @@
     });
 
     // ===== TAB SWITCHING =====
-    document.querySelectorAll('#dashboardTabs .tab').forEach(tab => {
-        tab.addEventListener('click', () => {
-            document.querySelectorAll('#dashboardTabs .tab').forEach(t => t.classList.remove('active'));
-            tab.classList.add('active');
-            document.querySelectorAll('.tab-content').forEach(tc => tc.classList.remove('active'));
-            const target = tab.dataset.tab;
-            document.getElementById(target).classList.add('active');
-            // Load tab-specific data if needed
-            loadTabData(target);
-        });
-    });
+    const dashboardTabs = [...document.querySelectorAll('#dashboardTabs .tab')];
+    function activateDashboardTab(target, dayDate) {
+        for (const tab of dashboardTabs) {
+            tab.classList.toggle('active', tab.dataset.tab === target);
+            if (tab.hasAttribute('aria-pressed')) tab.setAttribute('aria-pressed', String(tab.dataset.tab === target));
+        }
+        for (const panel of document.querySelectorAll('.tab-content')) {
+            panel.classList.toggle('active', panel.id === target);
+        }
+        document.getElementById('timeIntelBack').hidden = !dayDate;
+        if (dayDate) initDayView(dayDate);
+        else loadTabData(target);
+    }
+    for (const tab of dashboardTabs) tab.addEventListener('click', () => activateDashboardTab(tab.dataset.tab));
+    document.getElementById('timeIntelBack').onclick = () => {
+        activateDashboardTab('timeintel');
+        (timeIntelligence?.dayLink || document.getElementById('tiTitle')).focus();
+    };
 
     // ===== SETTINGS =====
     document.getElementById('settingsBtn').addEventListener('click', (e) => {
@@ -2308,6 +2399,7 @@
     function loadTabData(tabId) {
         if (tabId === 'kb') { loadKBStats(); return; }
         if (tabId === 'costintel') { renderCostIntelligence(); return; }
+        if (tabId === 'timeintel') { initTimeIntelligence(); return; }
         if (tabId === 'dayview') { initDayView(); return; }
         // LAV-85: Tools has its own endpoint, so it must be reached BEFORE the
         // `state.data` guard — it no longer depends on /api/data at all.
@@ -4242,8 +4334,25 @@
         }
         onFiltersChanged();
     };
-    function initDayView() {
-        dayView.open({ project: state.project, user: state.user, host: state.host, client: state.source });
+    function initDayView(date) {
+        const filters = { project: state.project, user: state.user, host: state.host, client: state.source };
+        if (date) {
+            dayView.filters = filters;
+            dayView.load(date);
+        } else {
+            dayView.open(filters);
+        }
+    }
+
+    let timeIntelligence;
+    function initTimeIntelligence() {
+        if (!timeIntelligence) {
+            timeIntelligence = new TimeIntelligence(API_BASE, dayView, date => {
+                activateDashboardTab('dayview', date);
+                document.getElementById('dvDate').focus();
+            });
+        }
+        timeIntelligence.open(buildQueryParams());
     }
 
     init();

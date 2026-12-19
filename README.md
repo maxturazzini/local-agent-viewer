@@ -329,7 +329,18 @@ Each layer is independent — the core works with just layer 1. Classification a
 - **Users** — per-user drill-down with 7 views
 - **Knowledge Base** — semantic search across interactions
 - **Cost Intelligence** — work patterns, task-type costs, efficiency metrics
+- **Time Intelligence** — compare periods, explore daily trends, and see how a few long turns affect time totals. Inspect switching at different concurrency levels and separate the cost of parent and child work.
 - **Day View** — explore one local day of human inputs, agent turns, background work and session switches. Select a marker or interval to see the evidence and open its transcript. Drag across either chart to zoom both.
+
+### Reading Time Intelligence
+
+Choose a period and filters at the top of the dashboard. Bounded date ranges compare against the immediately preceding range of the same length in local calendar days. All-time and open-ended ranges omit the comparison. A day still in progress can change. Select a day in the trend to open the corresponding Day View, then return to the same period.
+
+**P50** is the median observation. **P90** is the duration at or below which at least nine out of ten observations fall. The distribution can show either how often a duration occurs or how much time those observations account for. Try **Recorded only** and **Exclude durations over 24 hours** to see how sensitive the distribution is to estimates and outliers. These controls leave the period totals intact.
+
+For **autonomy per input**, divide eligible work by eligible inputs across the period. For **parallelism**, divide agent work by elapsed agent wall-clock time. Both ratios use totals. Time spent at each concurrency level provides the denominator for switches per hour. The results describe logged behavior. They cannot establish productivity, attention or human idle time.
+
+Known limitations include repeated history in forks (LAV-117), incomplete lifecycle records and possible automation in old user-role messages. Check sample sizes and timing coverage when comparing periods. [Measurement rules and acceptance cases](docs/TIME_INTELLIGENCE.md)
 
 ### Reading Day View
 
@@ -655,6 +666,7 @@ launchctl load ~/Library/LaunchAgents/com.aimax.lav-server.plist
 | `/api/data` | GET | Full analytics with 4D filters |
 | `/api/day?date=2026-12-18` | GET | Daily UTC session spans and legacy worktime statistics |
 | `/api/day?date=2026-12-18&analysis=activity&tz=Europe/Rome` | GET | Local day with turn segments, intervention markers, coverage, metrics and concurrency |
+| `/api/time-intelligence?start=2026-12-01&end=2026-12-18&tz=Europe/Rome` | GET | Time Intelligence period totals, comparison, distributions, daily trend, switches and priced cost coverage |
 | `/api/projects` | GET | Project list with stats |
 | `/api/users` | GET | User list with stats |
 | `/api/user/{username}` | GET | User detail |

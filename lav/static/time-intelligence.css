@@ -1,0 +1,245 @@
+.ti-tab { font-family: inherit; }
+#timeintel { --ti-gap: 16px; }
+#timeintel [hidden], #timeIntelBack[hidden] { display: none; }
+
+.ti-header { margin-bottom: var(--ti-gap); }
+.ti-header h2 { font-size: 1.4rem; margin-bottom: 5px; }
+.ti-period {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 4px 14px;
+    color: var(--dim-gray);
+    font-size: .86rem;
+}
+.ti-period strong { color: var(--black); }
+.ti-comparison-period { flex-basis: 100%; }
+.ti-flag {
+    border-left: 3px solid var(--yellow);
+    padding-left: 7px;
+    color: var(--black);
+}
+.ti-status {
+    padding: var(--ti-gap);
+    border-radius: 12px;
+    background: var(--white);
+    margin-bottom: 8px;
+}
+
+.ti-cards { margin-bottom: 10px; }
+.ti-card {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(2.5rem, auto) minmax(2.4rem, auto) 1fr;
+    align-items: start;
+}
+.ti-card .label { align-self: center; }
+.ti-card:hover { transform: none; }
+.ti-card .number { overflow-wrap: anywhere; }
+.ti-card .number.ti-unavailable { font-size: 1.15rem; }
+.ti-delta, .ti-card .ti-note {
+    margin-top: 5px;
+    font-size: .78rem;
+    font-variant-numeric: tabular-nums;
+}
+@media (min-width: 701px) and (max-width: 1080px) {
+    #tiCards { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+
+.ti-evidence {
+    margin-bottom: 22px;
+    padding: 9px 13px;
+    border-radius: 8px;
+    background: var(--white);
+    color: var(--dim-gray);
+    font-size: .85rem;
+}
+.ti-evidence p { margin-top: 6px; }
+.ti-evidence summary, .ti-project-costs summary { cursor: pointer; font-weight: 600; }
+.ti-evidence-definitions { display: flex; flex-wrap: wrap; gap: 6px 12px; margin-top: 8px; list-style: none; }
+.ti-evidence-definitions li { display: inline-flex; align-items: center; gap: 6px; }
+
+.ti-panel { min-width: 0; }
+.ti-panel-header {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: center;
+    gap: 8px;
+    margin-bottom: 12px;
+}
+.ti-panel-header .chart-title { margin: 0; }
+.ti-note { font-size: .85rem; color: var(--dim-gray); }
+.ti-field {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    max-width: 100%;
+    font-size: .83rem;
+    color: var(--dim-gray);
+}
+.ti-field select { min-width: 0; max-width: 100%; }
+.ti-button {
+    padding: 7px 10px;
+    border: 1px solid var(--light-gray);
+    border-radius: 7px;
+    font: 600 .8rem Inter, sans-serif;
+    color: var(--dodger-blue);
+    background: var(--white);
+    cursor: pointer;
+}
+.ti-button:hover:not(:disabled) { border-color: var(--dodger-blue); }
+.ti-button:disabled { opacity: .46; cursor: default; }
+#timeintel :focus-visible,
+.ti-tab:focus-visible { outline: 2px solid var(--dodger-blue); outline-offset: 2px; }
+
+.ti-trend-chart {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    gap: 8px;
+    margin-top: 14px;
+}
+.ti-trend-axis {
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    align-items: end;
+    padding: 1px 0 34px;
+    color: var(--dim-gray);
+    font-size: .72rem;
+    font-variant-numeric: tabular-nums;
+}
+.ti-trend-scroll { overflow-x: auto; }
+.ti-trend-bars {
+    --ti-bar-min: 39px;
+    display: grid;
+    grid-template-columns: repeat(var(--ti-days), minmax(var(--ti-bar-min), 1fr));
+    min-width: calc(var(--ti-days) * var(--ti-bar-min));
+    background: repeating-linear-gradient(to bottom, var(--light-gray) 0 1px, transparent 1px 47px) no-repeat;
+    background-size: 100% 142px;
+}
+.ti-trend-compact { --ti-bar-min: 15px; }
+.ti-trend-compact .ti-bar-button { position: relative; }
+.ti-trend-compact .ti-tick {
+    position: absolute;
+    top: 142px;
+    left: 0;
+    min-width: 13px;
+    white-space: nowrap;
+}
+.ti-trend-compact .ti-bar-button:last-child .ti-tick { inset-inline: auto 0; }
+.ti-trend-compact .ti-bar-track { margin-bottom: 0; }
+.ti-trend-compact .ti-bar-button { min-height: 171px; }
+.ti-bar-button {
+    display: grid;
+    grid-template-rows: 142px auto;
+    border: 0;
+    padding: 0 2px;
+    min-width: 0;
+    background: transparent;
+    color: var(--dim-gray);
+    font: inherit;
+    cursor: pointer;
+}
+.ti-bar-button[aria-pressed="true"], .ti-bar-button:hover { background-color: rgba(0,75,255,.07); }
+#timeintel .ti-bar-button:focus-visible { outline-offset: -2px; }
+.ti-bar-track {
+    display: flex;
+    justify-content: center;
+    align-items: end;
+    border-bottom: 1px solid var(--light-gray);
+}
+.ti-bar {
+    display: block;
+    width: min(72%, 56px);
+    background: var(--lilla);
+    border-radius: 4px 4px 0 0;
+}
+.ti-bar-button[aria-pressed="true"] .ti-bar { background: var(--dodger-blue); }
+.ti-bar.ti-bar-unavailable { background: transparent; border-top: 2px dotted var(--dark-gray); }
+.ti-tick {
+    justify-self: center;
+    padding: 6px 1px 4px;
+    border-top: 2px solid transparent;
+    font-size: clamp(.58rem, .9vw, .7rem);
+    line-height: 1.1;
+    white-space: normal;
+    min-height: 30px;
+}
+.ti-ongoing .ti-tick { border-color: var(--yellow); }
+.ti-day-detail, .ti-pagination {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 7px;
+    padding-top: 10px;
+}
+.ti-day-detail { min-height: 58px; }
+.ti-pagination { margin-top: 8px; border-top: 1px solid var(--light-gray); font-size: .8rem; color: var(--dim-gray); }
+
+.ti-distribution-controls {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 7px 16px;
+    margin: 13px 0;
+    padding: 7px 12px 10px;
+    border: 1px solid var(--light-gray);
+    border-radius: 8px;
+}
+.ti-distribution-controls legend { padding: 0 5px; font-size: .8rem; font-weight: 600; }
+.ti-distribution-controls label { display: inline-flex; font-size: .82rem; gap: 5px; align-items: center; }
+.ti-distribution-controls input { accent-color: var(--dodger-blue); }
+.ti-tail {
+    margin: 0 0 12px;
+    font-size: .84rem;
+    color: var(--dim-gray);
+}
+.ti-tail.ti-tail-present { border-left: 3px solid var(--yellow); padding-left: 8px; color: var(--black); }
+.ti-facts {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(155px, 100%), 1fr));
+    gap: 9px;
+    margin: 10px 0;
+}
+.ti-facts div { min-width: 0; padding: 9px 12px; background: var(--light-gray); border-radius: 8px; }
+.ti-facts dt { color: var(--dim-gray); font-size: .78rem; }
+.ti-fact-with-tip dt { display: flex; justify-content: space-between; align-items: center; gap: 5px; }
+.ti-fact-with-tip:focus-within, .ti-fact-with-tip:hover { position: relative; z-index: 3; }
+.ti-facts dd { font-weight: 600; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.ti-empty { margin: 12px 0; font-size: .87rem; }
+
+.ti-table-wrap { overflow-x: auto; margin: 10px 0 0; }
+.ti-table th, .ti-table td { padding: 8px; font-size: .81rem; }
+.ti-table thead th { line-height: 1.15; text-transform: none; letter-spacing: normal; }
+.ti-table-heading { display: inline-flex; align-items: center; gap: 7px; }
+.ti-table th.num .ti-table-heading { justify-content: flex-end; }
+#timeintel .ti-table-tip { position: fixed; bottom: auto; }
+.ti-table tbody th { color: var(--black); font-weight: 600; text-transform: none; letter-spacing: normal; }
+.ti-table td { min-width: 86px; }
+.ti-bar-value { min-width: 72px; }
+.ti-share-track {
+    display: block;
+    height: 4px;
+    margin-top: 2px;
+    border-radius: 3px;
+    background: var(--light-gray);
+}
+.ti-share-fill {
+    display: block;
+    height: 100%;
+    border-radius: inherit;
+    background: var(--dodger-blue);
+}
+.ti-share-zero { background: var(--dim-gray); }
+.ti-project-costs { font-size: .85rem; margin-top: 13px; }
+
+@media (max-width: 560px) {
+    .ti-panel { padding: 13px; }
+    .ti-distribution-controls { align-items: start; flex-direction: column; }
+    .ti-bar-button { grid-template-rows: 132px auto; }
+    .ti-trend-bars { background-size: 100% 132px; }
+    .ti-trend-compact .ti-tick { top: 132px; }
+    .ti-trend-compact .ti-bar-button { min-height: 161px; }
+}
