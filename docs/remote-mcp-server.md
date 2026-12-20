@@ -54,7 +54,7 @@ Keys come from the process environment or from `.env` in the repo root (loaded b
 
 Two independent controls, both optional, both on by configuration:
 
-**1. Network: `allowed_clients`** (HTTP only). The peer address of the socket must fall inside one of the networks in `config.json`, otherwise `403 Client address not allowed`. Same rule as `lav-server`: empty list = open, loopback always passes, a malformed entry is skipped with a warning. Write **networks**, not hosts (`192.168.1.0/24` for the LAN, `100.64.0.0/10` for Tailscale): DHCP addresses change, and a list of single addresses locks a machine out the day it gets a new one.
+**1. Network: `allowed_clients`** (HTTP only). The socket peer must match an IP or CIDR in `config.json` or it receives `403 Client address not allowed`. An empty list permits any reachable client. Loopback always passes, and malformed entries are skipped with a warning. For Tailscale, list the IPv4 addresses of the devices that need access and restrict their access in the tailnet policy. [Tailscale access over LAV HTTP](../README.md#access-over-tailscale)
 
 **2. Keys: two levels**, the same two env vars the `lav` CLI reads.
 
@@ -91,9 +91,9 @@ LAV_MCP_TRANSPORT=streamable-http LAV_MCP_HOST=0.0.0.0 LAV_MCP_PORT=8768 lav-mcp
 Templates ship in [`utils/services/`](../utils/services/):
 
 ```bash
-bash utils/services/install.sh
+bash utils/services/install.sh --mcp-only
 # macOS
-launchctl load ~/Library/LaunchAgents/com.aimax.lav-mcp.plist
+launchctl bootstrap "gui/$(id -u)" "$HOME/Library/LaunchAgents/com.aimax.lav-mcp.plist"
 # Linux
 systemctl --user daemon-reload
 systemctl --user enable --now lav-mcp.service

@@ -26,9 +26,9 @@ know which machine you are on.
 ### Testing UI changes on an `agent` machine
 
 An `agent`-role server has no dashboard. To test UI changes on a dev machine, spin
-up a temporary `lav-server` with the role overridden to `both` on a different port
-(e.g. `:8765`) by monkey-patching `lav.server._runtime_config` from a one-off
-Python launcher. Never edit the prod agent config to do this.
+up a temporary `lav-server` by patching `lav.server._runtime_config` with
+`role="both"`, `listen_on_network=False`, and a separate port (e.g. `8765`) in a
+one-off Python launcher. Never edit the prod agent config to do this.
 
 ## Agent / collector data flow
 

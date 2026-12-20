@@ -1,6 +1,7 @@
 {
   "role": "both",
   "port": 8764,
+  "listen_on_network": true,
   "hostname": "my-canonical-host",
   "agents": [
     {

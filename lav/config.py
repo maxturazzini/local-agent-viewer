@@ -12,12 +12,13 @@ from lav import PROJECT_ROOT
 # DATABASE
 # ===========================================================================
 
-# Database: local per-machine, outside OneDrive
-# Each machine has its own DB in ~/.local/share/local-agent-viewer/
-# The collector pulls data from agents via /api/export
-_LOCAL_DB_PATH = Path.home() / ".local" / "share" / "local-agent-viewer" / "local_agent_viewer.db"
+# Keep using an existing checkout DB until a DB in the home directory is available.
+LOCAL_DATA_DIR = Path.home() / ".local" / "share" / "local-agent-viewer"
+_LOCAL_DB_PATH = LOCAL_DATA_DIR / "local_agent_viewer.db"
 _LEGACY_DB_PATH = PROJECT_ROOT / "data" / "local_agent_viewer.db"
-UNIFIED_DB_PATH = _LOCAL_DB_PATH if _LOCAL_DB_PATH.exists() else _LEGACY_DB_PATH
+UNIFIED_DB_PATH = _LOCAL_DB_PATH
+if not _LOCAL_DB_PATH.exists() and _LEGACY_DB_PATH.exists():
+    UNIFIED_DB_PATH = _LEGACY_DB_PATH
 
 # ===========================================================================
 # SOURCE DIRECTORIES
@@ -124,8 +125,6 @@ def get_anthropic_key() -> Optional[str]:
 # RUNTIME CONFIG (agent/collector architecture)
 # ===========================================================================
 
-LOCAL_DATA_DIR = Path.home() / ".local" / "share" / "local-agent-viewer"
-
 LAV_CONFIG_PATH = LOCAL_DATA_DIR / "config.json"
 
 # LAV-94: cloud sessions (Cowork remote / Claude Code cloud) fetched with
@@ -147,15 +146,17 @@ def is_lav_internal_project_dir(project_dir: Path) -> bool:
 
 
 def load_runtime_config() -> dict:
-    """Load runtime config (role, agents). Default: both, no agents."""
+    """Load runtime config. Standalone installs listen on loopback by default."""
     defaults = {"role": "both", "port": 8764, "agents": [], "allowed_clients": [],
-                "cowork_remote_fetch": False}
+                "cowork_remote_fetch": False, "listen_on_network": False}
     LOCAL_DATA_DIR.mkdir(parents=True, exist_ok=True)
     if not LAV_CONFIG_PATH.exists():
         return defaults
     try:
         with open(LAV_CONFIG_PATH) as f:
             cfg = json.load(f)
+        if not isinstance(cfg, dict):
+            return defaults
         cfg.setdefault("role", "both")
         cfg.setdefault("port", 8764)
         cfg.setdefault("agents", [])
@@ -169,6 +170,10 @@ def load_runtime_config() -> dict:
         cfg.setdefault("cowork_remote_fetch", False)
         if cfg["role"] not in ("agent", "collector", "both"):
             cfg["role"] = "both"
+        # Older distributed configs relied on these roles to reach each other.
+        cfg.setdefault("listen_on_network", cfg["role"] == "agent" or (
+            cfg["role"] == "both" and isinstance(cfg["agents"], list) and bool(cfg["agents"])
+        ))
         return cfg
     except (json.JSONDecodeError, OSError):
         return defaults
@@ -180,8 +185,8 @@ def parse_allowed_clients(entries, who: str = "server") -> list:
     Shared by lav-server and lav-mcp (LAV-103), so the two listeners can never
     read the same list two different ways.
 
-    Accepts bare addresses ("100.79.52.27") and CIDR ("192.168.1.0/24");
-    `strict=False` is what lets a bare host address through as a /32.
+    Accepts bare addresses such as "192.0.2.27" and CIDRs such as "198.51.100.0/24".
+    A bare address matches a single host.
 
     A malformed entry is SKIPPED WITH A WARNING rather than ignored silently or
     treated as deny-all: a typo must not quietly widen access, and it must not

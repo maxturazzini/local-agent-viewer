@@ -1,32 +1,28 @@
 #!/bin/bash
-# LAV LaunchAgent / cron wrapper. Used by:
-#   - macChia (role=agent): runs local incremental parse only; agent block at
-#     the bottom is a no-op because there are no configured remote agents.
-#   - minimacs (role=both):  local parse + HTTP pull from configured remote
-#     agents via POST /api/sync scope=agent. Without this second step the
-#     collector falls behind whenever a remote-agent pull is missed (no
-#     push-trigger from agents is implemented; see CLAUDE.md note).
+# LAV LaunchAgent / cron wrapper for local incremental parsing and collector pulls.
+# The collector's scheduled pull catches updates whose notification was missed.
 #
 # Both roles then run the LAV-78 tool-outcome heal (step 3) — it is local-only
 # and needs no server, no API key and no network.
 #
-# Deploy: cp utils/services/lav-parser.sh ~/.local/bin/lav-parser.sh; chmod +x.
-# Schedule via ~/Library/LaunchAgents/com.aimax.lav-parser.plist (StartInterval 900).
+# install.sh passes the CLI bin directory and checkout directory as arguments.
+# Older LaunchAgents can still run the wrapper with no arguments.
 
-VENV="$HOME/.local/lav-venv"
+BIN_DIR="${1:-${LAV_VENV:-${VIRTUAL_ENV:-$HOME/.local/lav-venv}}/bin}"
+PROJECT_DIR="${2:-}"
 LOG="$HOME/.local/logs/lav-parser.log"
-ENV_FILE="$HOME/claude_projects/local-agent-viewer/.env"
 
 log() { echo "$(date -Iseconds) $1" >> "$LOG"; }
+mkdir -p "$(dirname "$LOG")" || exit 1
 
-if [ ! -f "$VENV/bin/lav-parse" ]; then
-    log "ERROR: lav-parse not found in $VENV"
+if [ ! -x "$BIN_DIR/lav-parse" ]; then
+    log "ERROR: lav-parse not found in $BIN_DIR"
     exit 1
 fi
 
 # 1) Local incremental parse (always).
 log "START incremental parse"
-OUTPUT=$("$VENV/bin/lav-parse" --include-cowork --include-codex 2>&1)
+OUTPUT=$("$BIN_DIR/lav-parse" --include-cowork 2>&1)
 EXIT_CODE=$?
 if [ $EXIT_CODE -ne 0 ]; then
     log "ERROR (exit $EXIT_CODE): $OUTPUT"
@@ -37,21 +33,25 @@ log "OK local parse: $SUMMARY"
 
 # 2) Trigger pull from all configured remote agents via /api/sync scope=agent.
 #    No-op on machines without configured agents (lav-server returns quickly).
-#    Requires LAV_API_KEY for write-auth on /api/sync.
-if [ -f "$ENV_FILE" ]; then
+#    An LAV_API_KEY in the checkout .env enables this legacy scheduled pull.
+if [ -z "$PROJECT_DIR" ] && [ -x "$BIN_DIR/python" ]; then
+    PROJECT_DIR=$("$BIN_DIR/python" -c 'from lav import PROJECT_ROOT; print(PROJECT_ROOT)' 2>/dev/null)
+fi
+ENV_FILE="$PROJECT_DIR/.env"
+if [ -n "$PROJECT_DIR" ] && [ -f "$ENV_FILE" ]; then
     LAV_API_KEY=$(grep -E "^LAV_API_KEY=" "$ENV_FILE" | head -1 | cut -d= -f2-)
     if [ -n "$LAV_API_KEY" ]; then
         RESP=$(curl -s -m 240 -X POST \
             -H "Authorization: Bearer $LAV_API_KEY" \
             -H "Content-Type: application/json" \
             -d '{"scope":"agent"}' \
-            http://localhost:8764/api/sync 2>&1)
+            http://127.0.0.1:8764/api/sync 2>&1)
         log "agent sync trigger: $RESP"
     else
         log "WARN: LAV_API_KEY not found in $ENV_FILE — skipping agent sync"
     fi
 else
-    log "INFO: $ENV_FILE not found — skipping agent sync (likely agent-only host)"
+    log "INFO: checkout .env not found — skipping agent sync"
 fi
 
 # 3) Heal tool outcomes (LAV-78).
@@ -75,13 +75,13 @@ fi
 #    counted. Silently skipped on a node whose checkout predates the command,
 #    so this file is safe to deploy on either node first.
 BACKFILL_HOURS="${LAV_BACKFILL_LOOKBACK_HOURS:-72}"
-if [ -x "$VENV/bin/lav" ] && "$VENV/bin/lav" backfill tool-outcomes --help > /dev/null 2>&1; then
+if [ -x "$BIN_DIR/lav" ] && "$BIN_DIR/lav" backfill tool-outcomes --help > /dev/null 2>&1; then
     SINCE=$(date -u -v-"${BACKFILL_HOURS}"H +%Y-%m-%dT%H:%M:%SZ 2>/dev/null \
             || date -u -d "${BACKFILL_HOURS} hours ago" +%Y-%m-%dT%H:%M:%SZ 2>/dev/null)
     if [ -z "$SINCE" ]; then
         log "WARN: could not compute a --since window — skipping tool-outcomes backfill"
     else
-        BF_OUTPUT=$("$VENV/bin/lav" backfill tool-outcomes \
+        BF_OUTPUT=$("$BIN_DIR/lav" backfill tool-outcomes \
             --since "$SINCE" --progress-every 0 --format brief 2>&1)
         BF_EXIT=$?
         if [ $BF_EXIT -ne 0 ]; then
@@ -103,8 +103,8 @@ fi
 #    over sync. Exit 2 = another fetch holds the lock.
 #
 #    Never fatal, and skipped on a node whose checkout predates the command.
-if [ -x "$VENV/bin/lav-parse-cowork-remote" ]; then
-    CR_OUTPUT=$("$VENV/bin/lav-parse-cowork-remote" --scheduled --max-fetch 3 2>&1)
+if [ -x "$BIN_DIR/lav-parse-cowork-remote" ]; then
+    CR_OUTPUT=$("$BIN_DIR/lav-parse-cowork-remote" --scheduled --max-fetch 3 2>&1)
     CR_EXIT=$?
     if [ $CR_EXIT -ne 0 ]; then
         log "WARN cowork_remote (exit $CR_EXIT): $(echo "$CR_OUTPUT" | grep -E 'FAILED|error|running' | tail -3 | tr '\n' ' ')"

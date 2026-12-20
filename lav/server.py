@@ -491,10 +491,8 @@ class APIHandler(SimpleHTTPRequestHandler):
 
         This server has NO authentication of any kind: `LAV_API_KEY` and
         `LAV_READ_API_KEY` are read by lav/cli.py and lav/mcp_server.py only,
-        never here. It binds 0.0.0.0 for every role except `collector`, so with
-        no allowlist anyone who can reach the port reads every conversation in
-        the database — and POST /api/sync triggers work without a credential.
-        This is the control that closes that.
+        never here. When listening on the network, configure an allowlist to
+        restrict access to conversation data and operations like POST /api/sync.
 
         Checked against the SOCKET PEER address, never a header:
         X-Forwarded-For is attacker-controlled and there is no reverse proxy in
@@ -1564,18 +1562,17 @@ def main():
     _migrate_pricing_columns()
     role = _runtime_config["role"]
     port = _runtime_config.get("port", PORT)
-    # Agent and both: bind 0.0.0.0 for remote access; collector-only: localhost
-    bind_addr = "localhost" if role == "collector" else "0.0.0.0"
+    bind_addr = "0.0.0.0" if _runtime_config.get("listen_on_network") is True else "127.0.0.1"
 
     server = ThreadingHTTPServer((bind_addr, port), APIHandler)
     print(f"LocalAgentViewer Server")
     print(f"  Role: {role}")
     print(f"  Bind: {bind_addr}:{port}")
     if role != "agent":
-        print(f"  Dashboard: http://localhost:{port}")
-        print(f"  API: http://localhost:{port}/api/data")
+        print(f"  Dashboard: http://127.0.0.1:{port}")
+        print(f"  API: http://127.0.0.1:{port}/api/data")
     else:
-        print(f"  Export: http://0.0.0.0:{port}/api/export")
+        print(f"  Export: http://127.0.0.1:{port}/api/export")
     print(f"  Database: {UNIFIED_DB_PATH}")
     agents = _runtime_config.get("agents", [])
     if agents:

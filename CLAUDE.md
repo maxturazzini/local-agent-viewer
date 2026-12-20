@@ -10,8 +10,8 @@ LocalAgentViewer (LAV) — local long-term memory for AI agent interactions. Par
 
 ```bash
 # Install (zero dependencies for core, extras for optional features)
-pip install -e .              # core only
-pip install -e ".[all]"       # everything (qdrant, openai, fastmcp)
+python3 -m pip install -e .           # core only
+python3 -m pip install -e ".[all]"    # everything (qdrant, openai, fastmcp)
 
 # Parse & serve
 lav-parse                     # incremental parse from local JSONL
@@ -98,7 +98,7 @@ Each layer is independent. The core works with just layer 1.
 
 ### Database
 
-Single SQLite DB at `~/.local/share/local-agent-viewer/local_agent_viewer.db`.
+Single SQLite DB at `~/.local/share/local-agent-viewer/local_agent_viewer.db`. An existing `data/local_agent_viewer.db` in the checkout is used when the DB in home is absent.
 
 **4 independent filter dimensions** on every query:
 - **Project** (`projects`) — which codebase
@@ -132,7 +132,7 @@ Composite PK: `interactions(session_id, project_id)`. Append-only — records ar
 
 ### Server auth — there is none (LAV-86)
 
-`lav/server.py` has **no authentication**. `LAV_API_KEY` / `LAV_READ_API_KEY` are read by `lav/cli.py` and `lav/mcp_server.py` **only** — they never reach the HTTP server, so setting them does nothing for `:8764` (`lav-mcp` over HTTP does check them, as a bearer: LAV-103). The server binds `0.0.0.0` for every role except `collector`, and `POST /api/sync` is an unauthenticated write. The only control is the optional `allowed_clients` list in `config.json` (per-machine, untracked): IPs or CIDRs matched against the **socket peer address**, on both GET and POST. **Empty = open**, which is the default and must stay that way (a shipped "deny" would break every existing install). Loopback is always allowed and not configurable. A malformed entry is skipped with a warning — and since an all-malformed list ends up empty, i.e. open, that warning is the only guard against a typo. Real addresses live in `config.json` and `internal_docs/`, **never** in the repo: the example configs use RFC 5737 placeholders.
+`lav/server.py` has **no authentication**. `LAV_API_KEY` and `LAV_READ_API_KEY` apply to the CLI and MCP server. Standalone `lav-server` binds to `127.0.0.1`. Set `listen_on_network` in `config.json` to `true` for `0.0.0.0`. Older configs with the `agent` role or the `both` role and a nonempty `agents` list retain network access when the setting is omitted. The optional `allowed_clients` list matches IPs or CIDRs against the socket peer before dispatching requests. An empty list permits any reachable peer. Loopback always passes, and malformed entries are skipped with a warning. Real addresses live in the per-machine config and private operator notes. The examples use RFC 5737 addresses.
 
 ### Server (`lav/server.py`)
 
@@ -191,7 +191,7 @@ Vanilla HTML/JS/CSS + Chart.js CDN. Three pages: dashboard, interactions list, t
 
 ### Key conventions
 
-- **Two-environment awareness — ALWAYS run `hostname` first** before anything that touches "prod" or a running server. Two machines: **`dev-host`** (`role: agent`, **no dashboard** — `:8764` serves only `/api/health|info|export`; to test UI, spin up a temp `lav-server` with role `both` on `:8765` via monkey-patched `lav.server._runtime_config`) and **`prod-host`** (`role: both`, full dashboard on `:8764`). `dev-host`/`prod-host` are placeholders — full infra, roles and deploy detail: [docs/infrastructure.md](docs/infrastructure.md); real host names, ssh targets and copy-paste runbook: `internal_docs/infra.md` (gitignored).
+- **Two-environment awareness — ALWAYS run `hostname` first** before anything that touches "prod" or a running server. Two machines: **`dev-host`** (`role: agent`, **no dashboard** — `:8764` serves only `/api/health|info|export`; to test UI, patch `lav.server._runtime_config` with `role="both"`, `listen_on_network=False`, and `port=8765`) and **`prod-host`** (`role: both`, full dashboard on `:8764`). `dev-host`/`prod-host` are placeholders — full infra, roles and deploy detail: [docs/infrastructure.md](docs/infrastructure.md); real host names, ssh targets and copy-paste runbook: `internal_docs/infra.md` (gitignored).
 - **Development workflow** — mandatory even for one-line changes:
   1. Pick (or create) Jira ticket → transition to **In Progress**
   2. **Plan**: propose approach and ask user for approval before coding

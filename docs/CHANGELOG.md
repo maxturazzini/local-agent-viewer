@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+LAV-86: Standalone `lav-server` listens on loopback by default. `listen_on_network` controls network access, with compatibility for existing agent and collector setups.
+
+- New databases live under `~/.local/share/local-agent-viewer/`. LAV still opens an existing checkout database when there is no database in that directory.
+- The macOS installer ships LaunchAgents for the server and scheduled parser. The installation guide uses `python3 -m pip` and explains how to import session logs before local retention removes them.
+
 ## 0.3.0 — 2026-12-19
 
 ### Highlights
@@ -524,7 +529,7 @@ LAV-48: New `lav-backfill-from-snapshot` CLI for SQL-direct historical backfill.
 - New module `lav/backfill.py` (374 lines) + console script `lav-backfill-from-snapshot` in `pyproject.toml`.
 - `--ssh-host` is optional: if `--snapshot-path` is pre-staged (e.g. pushed from the agent side because reverse SSH isn't configured), the fetch step is skipped.
 - Bench on minimacs, 6-month window (`--since 2025-11-14T00:00:00`) against a 3.3 GB snapshot: **14 seconds total**, +19610 messages imported across 4130 active sessions. Compare to the projected 15–30 min via HTTP `/api/export` over 5 sequential rounds.
-- Usage: `lav-backfill-from-snapshot --agent macchia --ssh-host 100.79.52.27 --since 2025-11-14T00:00:00` — or with a pre-staged snapshot: `... --snapshot-path /tmp/snap.db --since ...` (no `--ssh-host` needed).
+- Usage: `lav-backfill-from-snapshot --agent macchia --ssh-host 192.0.2.27 --since 2025-11-14T00:00:00` — or with a pre-staged snapshot: `... --snapshot-path /tmp/snap.db --since ...` (no `--ssh-host` needed).
 
 LAV-46: Collector pull no longer loses messages on long-running ("river") sessions.
 - Root cause: `export_sessions` filtered by `interactions.timestamp`, which is the session-birth timestamp (first message) and never moves. A session started at 06:00 that keeps appending messages until 22:00 was exported exactly once — when its birth timestamp first crossed `since` — then dropped from every subsequent pull while still gaining messages on the agent. Repro for 2026-05-12: agent DB had 2566 messages, collector DB had only 1025 (40%).

@@ -1,7 +1,8 @@
 # Service templates
 
-Deployment templates for LAV components. Currently:
+Deployment templates for LAV components.
 
+- **lav-server** — macOS LaunchAgent for the dashboard and HTTP API.
 - **lav-mcp** — MCP server in `streamable-http` mode for remote consumption (port 8765 by default).
 - **lav-parser** — scheduled incremental parse (+ remote-agent pull trigger on collector hosts).
 - **lav-classify** — scheduled incremental classification (LAV-73). There is NO in-server auto-classification: this hourly job (or a manual `lav-classify`) is the only way rows get classified. Uses the backend configured in `.env` (`LAV_CLASSIFY_BACKEND` etc.); skips if another `lav-classify` is already running.
@@ -14,6 +15,8 @@ Deployment templates for LAV components. Currently:
 | `bin/lav-mcp.sh` | Wrapper script — sets `LAV_MCP_TRANSPORT`, exec the venv binary |
 | `com.aimax.lav-mcp.plist` | macOS LaunchAgent template (placeholder `__HOME__`) |
 | `lav-mcp.service` | Linux systemd `--user` unit |
+| `com.aimax.lav-server.plist` | macOS LaunchAgent template for `lav-server`, with `KeepAlive` |
+| `com.aimax.lav-parser.plist` | macOS LaunchAgent template for parsing at login and every 15 min |
 | `lav-parser.sh` | Parse wrapper — incremental parse + agent-pull trigger, schedule every 15 min |
 | `lav-classify.sh` | Classify wrapper — incremental `lav-classify --min-messages 2`, concurrency guard |
 | `com.aimax.lav-classify.plist` | macOS LaunchAgent template for the classify job (hourly, placeholder `__HOME__`) |
@@ -42,12 +45,17 @@ launchctl load ~/Library/LaunchAgents/com.aimax.lav-classify.plist
 
 ## Quick install
 
+On macOS, install LAV and activate its environment before running the installer. It resolves `lav-server` and `lav-parse` using `LAV_VENV`, the active venv, or `PATH`, with `~/.local/lav-venv` as the fallback. It also records the checkout path for the parser's `.env`. Use the activation commands in the [macOS setup guide](../../README.md#running-as-a-service-macos).
+
 ```bash
 bash utils/services/install.sh
-# Then activate as instructed (launchctl on macOS, systemctl --user on Linux).
+# To select an environment explicitly, use this instead:
+# LAV_VENV=/path/to/venv bash utils/services/install.sh
 ```
 
-## Defaults & customization
+To install only the MCP service, use `bash utils/services/install.sh --mcp-only`. On Linux the installer provides the MCP systemd user unit and prints its activation commands.
+
+## MCP defaults & customization
 
 The wrapper defaults are chosen to be **safe** — bound to loopback only:
 
@@ -74,12 +82,6 @@ is active. See [docs/remote-mcp-server.md](../../docs/remote-mcp-server.md).
 - macOS: `~/.local/logs/lav-mcp.log`, `~/.local/logs/lav-mcp-err.log`
 - Linux: same files, plus `journalctl --user -u lav-mcp.service`
 
-## Venv assumption
+## MCP venv
 
-The wrapper assumes the LAV venv is at `~/.local/lav-venv`. Override with:
-
-```bash
-LAV_VENV=/path/to/venv bash utils/services/install.sh
-```
-
-Or edit `~/.local/bin/lav-mcp.sh` after install.
+The MCP wrapper defaults to `~/.local/lav-venv`. To use another venv, set `LAV_VENV` in the MCP LaunchAgent's `EnvironmentVariables` on macOS or the service unit's `Environment=` on Linux.

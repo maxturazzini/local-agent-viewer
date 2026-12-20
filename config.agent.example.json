@@ -1,6 +1,7 @@
 {
   "role": "agent",
   "port": 8764,
+  "listen_on_network": true,
   "hostname": "my-canonical-host",
   "collector_url": "http://collector.local:8764",
   "collector_url_fallback": "http://192.0.2.1:8764",
