@@ -17,6 +17,10 @@
 
 ---
 
+## What's new in 0.3.1
+
+Standalone servers listen on loopback by default. This patch also adds macOS LaunchAgents for the dashboard and scheduled parser and puts new databases in the home data directory. [Changelog](docs/CHANGELOG.md#031--2026-12-21)
+
 ## What's new in 0.3.0
 
 How much agent work happens in parallel? Two independent agents running together for ten minutes add **20 minutes of work** in **10 minutes of elapsed time**. Use the two dashboard views together to see when that happens.
@@ -154,7 +158,7 @@ CLAUDE_AI_EXPORT_PATH=           # Folder of Anthropic claude.ai export (data-*-
 
 1. Use **Python 3.12 or newer** on each machine. If your virtual environment uses an older Python, create a new one and update any service paths.
 2. From the updated checkout, run `python -m pip install -e .` in the environment that runs LAV. Include the same extras you use, for example `python -m pip install -e ".[all]"`. In a multi-machine setup, upgrade agents before the collector.
-3. Restart the LAV services you run. Check **Settings → About** or `GET /api/health` for version `0.3.0`.
+3. Restart the LAV services you run. Check **Settings → About** or `GET /api/health` for version `0.3.1`.
 
 Existing databases work without a full reparse. For more precise historical timing, see [Reading Day View](#reading-day-view). Earlier Codex token totals can still be inflated. The per-request fix applies to newly parsed usage. See [LAV-99 in the changelog](docs/CHANGELOG.md) for details.
 

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.3.1 — 2026-12-21
+
 LAV-86: Standalone `lav-server` listens on loopback by default. `listen_on_network` controls network access, with compatibility for existing agent and collector setups.
 
 - New databases live under `~/.local/share/local-agent-viewer/`. LAV still opens an existing checkout database when there is no database in that directory.
