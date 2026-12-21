@@ -1,6 +1,6 @@
 [project]
 name = "local-agent-viewer"
-version = "0.3.1"
+version = "0.3.2"
 description = "Analytics tool for monitoring AI coding agents across multiple users, hosts, and projects"
 readme = "README.md"
 license = "MIT"
