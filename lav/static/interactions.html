@@ -861,6 +861,8 @@
             border-radius: 16px 16px 4px 16px;
         }
         .tx-msg-text { font-size: 14.5px; line-height: 1.55; white-space: pre-wrap; overflow-wrap: anywhere; }
+        .tx-msg--user > :is(.tx-md, .tx-plain) { font-size: 14.5px; line-height: 1.55; }
+        .tx-msg--user > :is(.tx-md, .tx-plain) + :is(.tx-md, .tx-plain) { margin-top: var(--s2); }
         .tx-msg-text.is-empty { color: var(--muted); font-style: italic; }
         .tx-attachment { margin-top: 6px; font-size: 12px; color: var(--muted); font-style: italic; }
         .tx-msg--agent { margin: var(--s5) 0 var(--s5); font-size: 14.5px; }
@@ -1020,12 +1022,14 @@
         /* Compact (LAV-67 Phase 5): one skimmable line per request, note and answer;
            groups stay closed. A deep link turns it off. */
         .tx--compact .tx-msg-text,
+        .tx--compact .tx-msg--user > .tx-md,
+        .tx--compact .tx-msg--user > .tx-plain,
         .tx--compact .tx-note > :first-child,
         .tx--compact .tx-msg--agent > .tx-md,
         .tx--compact .tx-msg--agent > .tx-plain {
             display: -webkit-box; -webkit-line-clamp: 1; -webkit-box-orient: vertical; overflow: hidden;
         }
-        .tx--compact .tx-msg--agent > .tx-md :is(pre, table, .tx-md-table, blockquote) { display: none; }
+        .tx--compact :is(.tx-msg--agent, .tx-msg--user) > .tx-md :is(pre, table, .tx-md-table, blockquote) { display: none; }
         .tx--compact .tx-msg { margin-block: var(--s2); }
         .tx--compact .tx-msg--agent > .tx-md { -webkit-line-clamp: 2; }
 
@@ -2426,7 +2430,7 @@
           so the edge of a rendered block can never turn a progress note into a
           final answer.
        3. buildTranscriptBody(): DOM, TX_BLOCK messages at a time. Transcript text
-          only ever reaches textContent, or renderMarkdown() for assistant text.
+          only ever reaches textContent, or renderMarkdown() for requests and assistant text.
        ====================================================================== */
     const TX_BLOCK = 200;
     const TX_COMMAND_TOOLS = new Set(['Bash', 'shell', 'shell_command', 'exec_command', 'local_shell']);
@@ -2831,7 +2835,7 @@
                     flow.appendChild(bubble);
                 }
                 if (p.kind === 'attachment') bubble.appendChild(txEl('div', 'tx-attachment', 'Attachment in the original: ' + p.label));
-                else bubble.appendChild(txEl('div', 'tx-msg-text', p.text));
+                else bubble.appendChild(renderMarkdown(p.text));
             } else if (e.type === 'final') {
                 endTimeline();
                 bubble = null;

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+LAV-121: requests from the person also render as Markdown, with the same safe renderer as the answers. Commands and tool output stay literal.
+
 ## 0.3.2 — 2026-12-21
 
 LAV-121: Interactions transcripts separate your requests, the agents' work and the answer.

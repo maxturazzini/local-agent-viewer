@@ -1,4 +1,4 @@
-/* LAV-121: assistant text as Markdown, built node by node.
+/* LAV-121: requests and assistant text as Markdown, built node by node.
    marked (vendor/marked.min.js, served locally) supplies GFM tokens only. Its
    HTML output is never used, and no transcript text reaches innerHTML: every
    node comes from the allowlist below, with textContent. Raw HTML stays
