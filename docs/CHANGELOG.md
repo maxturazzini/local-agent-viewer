@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+LAV-121: Interactions transcripts separate your requests, the agents' work and the answer.
+
+- Your requests sit on the right in a grey bubble, the only tinted surface. Agent activity runs on a thin timeline: progress notes with a grey dot, groups of consecutive operations such as **4 commands** or **2 tool calls**, and tool errors as entries of their own, visible while the group is closed. A group's dot is green when every call in it has a recorded result, which does not mean the calls succeeded. The final answer stays outside the timeline. Turns without tools read as a request and an answer.
+- Calls and results pair by `tool_use_id` and count once. Results recorded with role `user`, orphan results, parallel calls and messages that mix a result with a new request keep their order. Select a group, or press Enter or Space, to list its calls, results and technical blocks, and open any of them to read the original data. The dock, the popup and navigation between a session and its subagents share the renderer.
+- Assistant text, progress notes included, renders as Markdown: headings, emphasis, strikethrough, nested lists, quotes, links, inline code, code blocks and tables with alignment. Wide tables and long code lines scroll in place. The lexer is `marked` 15.0.12, vendored in `lav/static/vendor/` (MIT, served locally, works offline; same bytes as the npm tarball, whose registry integrity was checked). Only its tokens are used: the page builds allowed nodes with `textContent`, shows raw HTML as text, never loads images and opens only explicit http and https links. Local references stay readable and inert. Requests, commands and tool output stay literal.
+- Transcripts render 200 messages at a time with **Show more messages**. The whole session is classified first, so a block edge never turns a progress note into an answer, and a group that crosses the edge continues in the next block. A link with `message_id` renders the block holding the message, opens its group and brings it into view.
+- Token counts on Interactions and Dashboard use one scale: 999, 1k, 12k, 1,27m, 1M, 2,35M (k thousands, m millions, M billions, at most three significant digits, the browser's decimal separator, no 1.000k at a threshold). Lists, totals, the transcript header, subagents, per-message counts, the Cost tab, dashboard cards and tables, and token chart axes and tooltips all use it. The exact count is in the tooltip and is what screen readers announce. A missing value shows "—" instead of 0. Sums, sorting and filters keep using exact values.
+- Static files only: no API, parser or database change.
+
 ## 0.3.1 — 2026-12-21
 
 LAV-86: Standalone `lav-server` listens on loopback by default. `listen_on_network` controls network access, with compatibility for existing agent and collector setups.

@@ -447,6 +447,12 @@ Dashboard, Interactions and Tags share one date menu. Choose **Today**, **Last 7
 
 Select the bold summary in the blue panel above **Transcript** and **Cost** to expand the classification, tags and search-index snapshot. Press Enter or Space when the summary has focus. The panel starts collapsed to one line. The browser remembers its state across interactions, reloads and switches between the dock and the popup. **Compact** controls the transcript separately.
 
+The transcript shows your requests on the right, in grey. The agents' work runs on a thin line below each request. A grey dot marks a progress note. A group such as **4 commands** or **2 tool calls** collects consecutive operations, and its dot turns green when every call in it has a recorded result; that does not mean the calls succeeded. Tool errors appear as their own entries, even while the group around them is closed. Select a group, or press Enter or Space, to list its calls, results and technical details, then open any of them to read the original data. The final answer follows the line, without a dot. **Compact** shortens requests, notes and answers to one line.
+
+Assistant text is shown as Markdown. Requests, commands and tool results stay literal. Only http and https links open, in a new tab. Images are never loaded and raw HTML is shown as text. Long sessions render 200 messages at a time: **Show more messages** adds the next block. A link with `message_id`, for example from Day View, loads what is needed and opens the group that holds the message.
+
+Token counts use k for thousands, m for millions and M for billions, for example 12k, 1,27m and 2,35M, with your browser's decimal separator. Hover over a count for the exact number. A dash means the count is not available. Sorting and filters always use exact values.
+
 ### Tags & Classification
 
 Open `/tags.html` to explore existing SQL classifications. Start with **All time** or choose a preset or custom date range. Project, user, host, source, origin, session scope and message search filter the whole page. Use **Apply** after entering a full-text query. **Clear** restores the all-time view.
@@ -845,6 +851,9 @@ local-agent-viewer/
 │   │   └── kb_indexer.py           # CLI indexer (reuses SQL metadata)
 │   └── static/                    # Frontend
 │       ├── dashboard.html         # Analytics dashboard (Chart.js)
+│       ├── format.js              # Token scale shared by every page
+│       ├── markdown.js            # Safe Markdown for assistant text
+│       ├── vendor/marked.min.js   # Markdown lexer (MIT, served locally)
 │       ├── day-view.js            # Daily timeline and concurrency
 │       ├── time-intelligence.js   # Period analysis and navigation to Day View
 │       ├── interactions.html      # Interaction browser

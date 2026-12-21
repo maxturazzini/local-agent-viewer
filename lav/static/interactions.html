@@ -780,7 +780,7 @@
             flex: 1 1 auto; min-height: 0; overflow-y: auto;
             padding: var(--s5) var(--s5) var(--s6);
             scrollbar-width: thin;
-            background: var(--light-gray); /* app-gray page; white cards sit on top */
+            background: var(--white); /* LAV-121: page background; only the person's requests are tinted */
         }
         .tx-body::-webkit-scrollbar { width: 10px; }
         .tx-body::-webkit-scrollbar-thumb { background: #dfe2e6; border: 3px solid var(--white); border-radius: 8px; }
@@ -828,175 +828,213 @@
         .di-chip--more { background: transparent; }
 
         /* =====================================================================
-           TURNS
+           TRANSCRIPT TIMELINE (LAV-121)
+           The person's requests are the only tinted surface. Agent activity runs
+           on a thin vertical line on the page background: grey dots for progress
+           notes, a green dot when every call of a group has a recorded result
+           (not a success claim), errors as their own entries. The final answer
+           sits outside the line, with no dot and no bubble.
            ===================================================================== */
-        .turn { position: relative; padding: 0 0 var(--s5) var(--s5); margin-left: 2px; content-visibility: auto; contain-intrinsic-size: auto 120px; }
-        .turn::before {
-            content: ""; position: absolute; left: 0; top: 5px; bottom: 14px;
-            width: 1px; background: var(--border);
-        }
-        /* "You" turns as white cards on the app-gray body — clearer at a glance (LAV-67) */
-        .turn--user {
-            background: var(--white);
-            border: 1px solid var(--border);
-            border-radius: 8px;
-            padding: var(--s3) var(--s4);
-            margin-left: 0; margin-bottom: var(--s3);
-        }
-        .turn--user::before { display: none; }
-
-        .turn-label {
-            display: flex; align-items: center; gap: var(--s2);
-            margin-bottom: var(--s2);
-            font-size: 11px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase;
-        }
-        .turn--developer { padding: 0 0 var(--s2) 0; margin-left: 0; }
-        .turn--developer::before { display: none; }
-        .turn--developer .call-name { color: var(--muted); }
-        .turn--user .turn-label { color: var(--accent); }
-        .turn--assistant .turn-label { color: var(--text); }
-        .tx .message-target { outline: 2px solid var(--accent); outline-offset: -2px; }
-        .turn-label .role-sub { font-weight: 500; letter-spacing: .02em; text-transform: none; color: var(--muted); }
-
-        .turn-text {
-            font-size: 14.5px; color: var(--text); line-height: 1.6;
-            white-space: pre-wrap; word-break: break-word;
-        }
-        .turn-text + .turn-text { margin-top: var(--s2); }
-        .turn-text.is-empty { color: var(--muted); font-style: italic; }
-
-        /* Compact mode (LAV-67 Phase 5): collapse every turn to one skimmable line
-           so long conversations scroll fast. Toggled via .tx--compact on .tx root. */
-        .tx--compact .turn { padding-bottom: var(--s2); }
-        .tx--compact .turn-text {
-            display: -webkit-box; -webkit-line-clamp: 1; -webkit-box-orient: vertical;
-            overflow: hidden; white-space: normal;
-        }
-        .tx--compact .turn-text ~ .turn-text { display: none; }   /* keep only the first line of text */
-        .tx--compact .substeps { display: none; }                /* hide tool detail; count shown on the label */
-        .turn-steps { display: none; color: var(--muted); font-weight: 500; text-transform: none; letter-spacing: normal; }
-        .tx--compact .turn-steps { display: inline; }
-
-        /* inline subagent-spawn markers woven into the turn stream (LAV-67 Phase 4) */
-        .tx-agent-marker {
-            display: flex; flex-wrap: wrap; align-items: center; gap: 6px;
-            margin: 2px 0 var(--s3);
-            padding: 4px 10px;
-            border-left: 2px solid var(--accent);
-            background: rgba(0, 75, 255, 0.06);
-            border-radius: 0 6px 6px 0;
-        }
-        .tam-head { font-weight: 600; color: var(--accent); text-transform: uppercase; letter-spacing: .04em; font-size: 10.5px; }
-        .tam-agents { display: flex; flex-wrap: wrap; gap: 4px; }
-        .tam-agent {
-            font: inherit; font-size: 12px; cursor: pointer;
-            background: var(--white); border: 1px solid var(--border); border-radius: 10px;
-            padding: 1px 8px; color: var(--text);
-            max-width: 340px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-        }
-        .tam-agent:hover { border-color: var(--accent); color: var(--accent); }
-        .tx--compact .tx-agent-marker { margin: 0 0 var(--s2); }
-
-        /* =====================================================================
-           SUB-STEPS (thinking / tool_use+result)
-           ===================================================================== */
-        .substeps { margin-top: var(--s3); display: flex; flex-direction: column; gap: var(--s2); }
-        .substep { position: relative; padding-left: var(--s4); }
-        .substep::before {
-            content: ""; position: absolute; left: calc(-1 * var(--s5)); top: 11px;
-            width: calc(var(--s5) + var(--s3)); height: 1px; background: var(--border);
-        }
-
-        /* encrypted / empty thinking: ONE muted italic line, no control */
-        .think-line {
-            font-size: 13px; color: var(--muted); font-style: italic;
-            display: flex; align-items: center; gap: 7px; padding: 1px 0;
-        }
-        .think-line svg { width: 13px; height: 13px; opacity: .7; flex: 0 0 auto; }
-
-        /* =====================================================================
-           TOOL CARD — binds tool_use to its tool_result on one neutral card
-           ===================================================================== */
-        .step-card { border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--white); overflow: hidden; }
-        .step-card.is-error { border-color: #f0c9c9; }
-
-        .call-row {
-            display: flex; align-items: center; gap: var(--s2);
-            width: 100%; text-align: left; font: inherit; cursor: default;
-            background: transparent; border: none; padding: 8px var(--s3);
-        }
-        button.call-row { cursor: pointer; }
-        button.call-row:hover { background: var(--surface); }
-        button.call-row:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
-
-        .call-icon {
-            flex: 0 0 auto; width: 22px; height: 22px; border-radius: 5px;
-            background: var(--surface-2); color: var(--muted);
-            display: flex; align-items: center; justify-content: center;
-        }
-        .call-icon svg { width: 13px; height: 13px; }
-        .call-name { flex: 0 0 auto; font-family: var(--mono); font-size: 12.5px; font-weight: 600; color: var(--text); }
-        .call-preview {
-            flex: 1 1 auto; min-width: 0;
-            font-family: var(--mono); font-size: 12px; color: var(--muted);
-            overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-        }
-        .call-size {
-            flex: 0 0 auto; font-size: 11px; color: var(--muted);
-            background: var(--surface); border: 1px solid var(--border);
-            padding: 1px 7px; border-radius: 999px;
-        }
         .call-caret { flex: 0 0 auto; color: var(--muted); width: 14px; height: 14px; transition: transform .18s ease; }
-        .step-card.open .call-caret,
         .tx-derived.open .call-caret { transform: rotate(90deg); }
-
-        .call-detail { border-top: 1px solid var(--border); background: var(--surface); padding: var(--s3); display: none; }
-        .step-card.open .call-detail { display: block; }
         .detail-label {
             font-size: 10.5px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase;
             color: var(--muted); margin: 0 0 6px;
         }
-        .detail-label + .detail-label { margin-top: var(--s3); }
         .code {
             margin: 0; font-family: var(--mono); font-size: 12px; line-height: 1.55;
             color: var(--text); white-space: pre-wrap; word-break: break-word;
-            background: var(--white); border: 1px solid var(--border);
-            border-radius: var(--radius-sm); padding: 10px 12px;
-            max-height: 340px; overflow: auto;
+        }
+        .tok { white-space: nowrap; }
+        .sr-only {
+            position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px;
+            overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0;
         }
 
-        /* result rows that pair under the call (inside same card) */
-        .result-row { display: flex; gap: var(--s2); align-items: flex-start; padding: 8px var(--s3); border-top: 1px dashed var(--border); }
-        .step-card > .result-row:nth-child(2) { border-top: none; }
-        .result-icon {
-            flex: 0 0 auto; width: 22px; height: 22px; border-radius: 5px;
-            display: flex; align-items: center; justify-content: center;
-            background: var(--surface-2); color: var(--muted);
+        .tx-stream { --tx-dot: #8A9099; --tx-dot-ok: #0A8F45; --tx-line: #C4C9CF; color: var(--text); }
+        .tx-msg { margin: var(--s4) 0; overflow-wrap: anywhere; min-width: 0; }
+        .tx-msg-head { font-size: 12px; font-weight: 600; color: var(--muted); margin-bottom: 4px; }
+        .tx-msg-head .role-sub { font-weight: 500; }
+        .tx-msg--user {
+            margin-left: auto; width: fit-content; max-width: 88%;
+            padding: 10px 16px 12px; background: var(--surface-2);
+            border-radius: 16px 16px 4px 16px;
         }
-        .result-icon svg { width: 13px; height: 13px; }
-        .result-body { flex: 1 1 auto; min-width: 0; }
-        .result-meta { font-size: 11px; color: var(--muted); margin-bottom: 3px; display: flex; align-items: center; gap: 6px; }
-        .result-meta .dot { color: #c4c8cd; }
-        .result-text { font-family: var(--mono); font-size: 12px; color: var(--text); white-space: pre-wrap; word-break: break-word; margin: 0; }
-        .result-text.clamp {
-            max-height: 7.2em; overflow: hidden;
-        }
-        .result-expand {
-            margin-top: 6px; font: inherit; font-size: 11.5px; cursor: pointer;
-            border: none; background: transparent; color: var(--accent); padding: 0;
-        }
-        .result-expand:hover { text-decoration: underline; }
-        .result-expand:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+        .tx-msg-text { font-size: 14.5px; line-height: 1.55; white-space: pre-wrap; overflow-wrap: anywhere; }
+        .tx-msg-text.is-empty { color: var(--muted); font-style: italic; }
+        .tx-attachment { margin-top: 6px; font-size: 12px; color: var(--muted); font-style: italic; }
+        .tx-msg--agent { margin: var(--s5) 0 var(--s5); font-size: 14.5px; }
 
-        /* ERROR result — the ONLY place red appears */
-        .result-row.is-error { background: var(--error-bg); }
-        .result-row.is-error .result-icon { background: #f7dada; color: var(--error); }
-        .result-row.is-error .result-meta { color: var(--error); font-weight: 600; }
-        .result-row.is-error .result-text { color: var(--error); }
+        /* timeline */
+        .tx-steps { list-style: none; margin: var(--s4) 0; padding: 0; }
+        .tx-step { position: relative; padding-left: 24px; min-width: 0; color: var(--muted); }
+        .tx-step:not(:last-child) { padding-bottom: 2px; }
+        .tx-step::before {
+            content: ""; position: absolute; left: 3px; top: 13px;
+            width: 9px; height: 9px; border-radius: 50%; background: var(--tx-dot);
+        }
+        .tx-step:not(:last-child)::after {
+            content: ""; position: absolute; left: 7px; top: 24px; bottom: -11px;
+            width: 1px; background: var(--tx-line);
+        }
+        .tx-step.is-returned::before { background: var(--tx-dot-ok); }
+        .tx-step--error::before {
+            content: "!"; display: grid; place-items: center;
+            top: 9px; left: 0; width: 15px; height: 15px; box-sizing: border-box;
+            background: var(--white); color: var(--error); border: 1.5px solid currentColor;
+            font-size: 10px; font-weight: 700; line-height: 1;
+        }
+        .tx-step time, .tx-item time, .tx-aside time {
+            flex: none; margin-left: auto; padding-left: var(--s2);
+            font-size: 11.5px; font-weight: 400; color: var(--muted); white-space: nowrap;
+        }
 
-        /* orphan result rendered standalone (unpaired tool_result) */
-        .substep > .result-row { border-top: none; border: 1px solid var(--border); border-radius: var(--radius-sm); }
-        .substep > .result-row.is-error { border-color: #f0c9c9; }
+        /* progress note: text + time on one row */
+        .tx-note { display: flex; align-items: baseline; gap: var(--s2); min-height: 36px; padding: 6px 0; }
+        .tx-note > .tx-md, .tx-note > .tx-plain { flex: 1; min-width: 0; color: var(--muted); font-size: 14px; }
+
+        /* group and error disclosure */
+        .tx-group, .tx-error { margin: 0; }
+        .tx-group > summary, .tx-error > summary {
+            display: flex; align-items: center; gap: var(--s2); min-height: 36px;
+            padding: 6px 8px; margin-left: -8px; border-radius: var(--radius-sm);
+            list-style: none; cursor: pointer; font-size: 14px; font-weight: 600; color: var(--text);
+        }
+        .tx-group > summary::-webkit-details-marker, .tx-error > summary::-webkit-details-marker,
+        .tx-item > summary::-webkit-details-marker, .tx-aside > summary::-webkit-details-marker { display: none; }
+        .tx-group > summary:hover .tx-group-label, .tx-error > summary:hover .tx-group-label,
+        .tx-item > summary:hover .tx-item-label, .tx-aside > summary:hover span:first-child { text-decoration: underline; text-underline-offset: 3px; }
+        .tx-stream summary:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+        .tx-chevron {
+            flex: none; width: 6px; height: 6px; margin: 0 4px 2px 2px;
+            border-right: 1.5px solid currentColor; border-bottom: 1.5px solid currentColor;
+            transform: rotate(-45deg); transition: transform .15s ease;
+        }
+        details[open] > summary > .tx-chevron { transform: rotate(45deg); margin-bottom: 4px; }
+        .tx-group-label { flex: none; white-space: nowrap; }
+        .tx-group-names {
+            min-width: 0; font-weight: 400; font-size: 13px; color: var(--muted);
+            white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+        }
+        .tx-error > summary { color: var(--error); }
+        .tx-error-preview {
+            min-width: 0; font-weight: 400; font-family: var(--mono); font-size: 12px;
+            white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+        }
+        .tx-group-body { padding: 0 0 var(--s2); }
+        .tx-error-body { padding: 0 0 var(--s2) var(--s1); }
+
+        /* items of an open group: smaller dots, no cards */
+        .tx-item { position: relative; padding-left: 20px; margin: 0; }
+        .tx-item > summary {
+            display: flex; align-items: center; gap: var(--s2); min-height: 30px; padding: 3px 0;
+            list-style: none; cursor: pointer; font-size: 13px; color: var(--muted);
+        }
+        .tx-item > summary::before {
+            content: ""; position: absolute; left: 5px; top: 13px;
+            width: 6px; height: 6px; border-radius: 50%; background: var(--tx-dot);
+        }
+        .tx-item.is-error > summary { color: var(--error); }
+        .tx-item.is-error > summary::before { background: var(--error); }
+        .tx-item[open] > summary { color: var(--text); font-weight: 600; }
+        .tx-item-label { flex: none; }
+        .tx-item-preview {
+            min-width: 0; font-family: var(--mono); font-size: 12px; font-weight: 400;
+            white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+        }
+        .tx-item-body { padding: 2px 0 var(--s3); }
+        .tx-stream .detail-label { margin: var(--s2) 0 4px; }
+        .tx-stream .code {
+            background: none; border: none; border-radius: 0; padding: 0;
+            max-height: 22rem; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; word-break: normal;
+        }
+        .tx-item-meta { font-size: 11.5px; color: var(--muted); margin-top: var(--s2); overflow-wrap: anywhere; }
+
+        /* quiet disclosure outside the line: thinking or technical blocks in a turn
+           without tools, harness instructions (Codex developer messages) */
+        .tx-aside { margin: var(--s2) 0; }
+        .tx-aside > summary {
+            display: flex; align-items: center; gap: var(--s2); min-height: 30px;
+            list-style: none; cursor: pointer; font-size: 13px; color: var(--muted);
+        }
+        .tx-aside[open] > summary { color: var(--text); font-weight: 600; }
+        .tx-aside .tx-item-preview { font-family: inherit; font-size: 13px; }
+        .tx-aside > .tx-item-body { padding-left: var(--s4); }
+
+        /* subagents started at this point (LAV-67), as a timeline entry */
+        .tx-step--agents { display: flex; flex-wrap: wrap; align-items: center; gap: 4px var(--s2); min-height: 36px; padding-block: 6px; font-size: 13px; }
+        .tx-step--agents .tam-head { font-weight: 600; color: var(--text); }
+        .tam-agent {
+            font: inherit; font-size: 12.5px; cursor: pointer; padding: 0; border: none; background: none;
+            color: var(--accent); text-align: left; max-width: 340px;
+            overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+        }
+        .tam-agent:hover { text-decoration: underline; }
+        .tam-agent:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+        .tx-more {
+            display: block; margin: var(--s4) auto 0; padding: 8px 14px; font: inherit; font-size: 13px; font-weight: 600;
+            color: var(--text); background: none; border: 1px solid var(--border); border-radius: var(--radius-sm); cursor: pointer;
+        }
+        .tx-more:hover { background: var(--surface); }
+        .tx-more:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+        .tx-more[hidden] { display: none; }
+        .tx .message-target { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 4px; }
+        .tx-msg--user.message-target { border-radius: 16px 16px 4px 16px; }
+
+        /* Markdown (assistant text only) */
+        .tx-plain { white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.6; }
+        .tx-md { white-space: normal; overflow-wrap: anywhere; line-height: 1.6; min-width: 0; }
+        .tx-md :where(p, ul, ol, pre, blockquote, .tx-md-table) { margin: var(--s3) 0; }
+        .tx-md > :first-child { margin-top: 0; }
+        .tx-md > :last-child { margin-bottom: 0; }
+        .tx-md :is(h4, h5, h6) { margin: var(--s4) 0 var(--s2); font-weight: 650; line-height: 1.3; color: var(--text); }
+        .tx-md h4 { font-size: 1.15em; }
+        .tx-md h5 { font-size: 1.05em; }
+        .tx-md h6 { font-size: 1em; }
+        .tx-md :is(ul, ol) { padding-inline-start: var(--s5); }
+        .tx-md li + li { margin-top: 2px; }
+        .tx-md li > :is(ul, ol, p) { margin-block: 2px; }
+        .tx-md blockquote { border-left: 3px solid var(--border); padding-left: var(--s4); color: var(--muted); }
+        .tx-md hr { border: 0; border-top: 1px solid var(--border); margin: var(--s4) 0; }
+        .tx-md a { color: var(--accent); text-decoration: underline; text-underline-offset: 2px; }
+        .tx-md code { font-family: var(--mono); font-size: .88em; }
+        .tx-md :not(pre) > code { font-weight: 550; }
+        .tx-md .tx-md-ref { cursor: help; }
+        .tx-md .tx-md-image { color: var(--muted); font-style: italic; }
+        .tx-md .tx-md-raw { white-space: pre-wrap; }
+        .tx-md pre {
+            white-space: pre; overflow: auto; max-width: 100%; padding: var(--s3);
+            border: 1px solid var(--border); border-radius: var(--radius-sm); font-size: 13px; line-height: 1.5;
+        }
+        .tx-md-table { max-width: 100%; overflow: auto; border: 1px solid var(--border); border-radius: var(--radius-sm); }
+        .tx-md-table:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+        .tx-md table { width: 100%; border-collapse: collapse; font-size: 13.5px; text-align: left; }
+        .tx-md :is(th, td) { min-width: 6rem; vertical-align: top; padding: 6px 10px; border-right: 1px solid var(--border); overflow-wrap: normal; }
+        .tx-md :is(th, td):last-child { border-right: none; }
+        .tx-md th { font-weight: 650; border-bottom: 1px solid var(--border); }
+        .tx-md tr + tr td { border-top: 1px solid var(--border); }
+        .tx-md-right { text-align: right; }
+        .tx-md-center { text-align: center; }
+
+        /* Compact (LAV-67 Phase 5): one skimmable line per request, note and answer;
+           groups stay closed. A deep link turns it off. */
+        .tx--compact .tx-msg-text,
+        .tx--compact .tx-note > :first-child,
+        .tx--compact .tx-msg--agent > .tx-md,
+        .tx--compact .tx-msg--agent > .tx-plain {
+            display: -webkit-box; -webkit-line-clamp: 1; -webkit-box-orient: vertical; overflow: hidden;
+        }
+        .tx--compact .tx-msg--agent > .tx-md :is(pre, table, .tx-md-table, blockquote) { display: none; }
+        .tx--compact .tx-msg { margin-block: var(--s2); }
+        .tx--compact .tx-msg--agent > .tx-md { -webkit-line-clamp: 2; }
+
+        @media (max-width: 480px) {
+            .tx-group-names { display: none; }
+            .tx-group > summary, .tx-error > summary { min-height: 44px; }
+            .tx-step { padding-left: 20px; }
+            .tx-msg--user { max-width: 94%; }
+        }
 
         /* Grouped/Flat segmented toggle */
         .list-mode-toggle {
@@ -1163,6 +1201,9 @@
     </style>
     <link rel="stylesheet" href="date-picker.css">
     <script src="date-picker.js"></script>
+    <script src="format.js"></script>
+    <script src="vendor/marked.min.js"></script>
+    <script src="markdown.js"></script>
 </head>
 <body>
 
@@ -2102,7 +2143,7 @@
             // Update stats
             document.getElementById('totalInteractions').textContent = formatNumber(state.total);
             const totalTokens = interactions.reduce((sum, c) => sum + (c.total_tokens || 0), 0);
-            document.getElementById('totalTokens').textContent = formatNumber(totalTokens);
+            document.getElementById('totalTokens').innerHTML = tokenHtml(totalTokens);
 
             // Update subtitle
             document.getElementById('subtitle').textContent = `${formatNumber(state.total)} interactions`;
@@ -2145,7 +2186,7 @@
                     <div class="conv-source" data-col="source" title="${escapeAttr(sourceLabel)}">${escapeHtml(sourceLabel || '-')}</div>
                     <div class="conv-classification" data-col="class" title="${escapeAttr(metaCls)}">${escapeHtml(metaCls || '–')}</div>
                     <div class="conv-sensitivity" data-col="sens"></div>
-                    <div class="conv-tokens" data-col="tokens">${formatNumber(conv.total_tokens)}</div>
+                    <div class="conv-tokens" data-col="tokens">${tokenHtml(conv.total_tokens)}</div>
                     <div class="conv-cost" data-col="cost">$${(conv.cost_usd || 0).toLocaleString('en-US', {minimumFractionDigits: 2, maximumFractionDigits: 2})}</div>
                     <div class="conv-messages" data-col="messages">${conv.message_count || 0} msgs</div>
                     <div data-col="session"><span class="conv-session-id" data-full-id="${escapeAttr(conv.session_id || '')}" onclick="event.stopPropagation(); copySessionId(this);">${escapeHtml(shortenSessionId(conv.session_id || ''))}</span></div>
@@ -2225,7 +2266,7 @@
             <div class="conv-source" data-col="source"></div>
             <div class="conv-classification" data-col="class"></div>
             <div class="conv-sensitivity" data-col="sens"></div>
-            <div class="conv-tokens" data-col="tokens">${formatNumber(child.total_tokens)}</div>
+            <div class="conv-tokens" data-col="tokens">${tokenHtml(child.total_tokens)}</div>
             <div class="conv-cost" data-col="cost">$${(child.cost_usd || 0).toLocaleString('en-US', {minimumFractionDigits: 2, maximumFractionDigits: 2})}</div>
             <div class="conv-messages" data-col="messages">${child.message_count || 0} msgs</div>
             <div data-col="session"><span class="conv-session-id" data-full-id="${escapeAttr(sid)}" onclick="event.stopPropagation(); copySessionId(this);">${escapeHtml(shortenSessionId(sid))}</span></div>
@@ -2348,202 +2389,191 @@
         popup:'<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M9.5 2.5H13.5V6.5"/><path d="M13.5 2.5L8 8"/><path d="M11.5 9v3.5a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1h3.5"/></svg>',
         dock:'<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="2.5" y="3" width="11" height="10" rx="1"/><path d="M9.5 3v10"/></svg>'
     };
-    function toolIcon(name){
-        if (TX_ICONS[name]) return TX_ICONS[name];
-        return TX_ICONS._default; // covers mcp__* and any unknown tool -> wrench
-    }
     function lineCount(s){ return String(s).split('\n').length; }
 
     /* short preview line for a tool call from its input */
     function callPreview(item){
         const i = item.input || {};
-        if (i.command) return i.command;
+        if (typeof i !== 'object') return String(i);
+        if (i.command) return Array.isArray(i.command) ? i.command.join(' ') : String(i.command);
+        if (i.cmd) return String(i.cmd);
         if (i.file_path) return i.file_path + (i.offset != null ? '  \u00B7  L' + i.offset + (i.limit ? ('\u2013' + (i.offset + i.limit)) : '') : '');
-        if (i.pattern) return i.pattern;
-        if (i.description) return i.description;
+        if (i.pattern) return String(i.pattern);
+        if (i.description) return String(i.description);
+        if (i.url) return String(i.url);
+        if (i.query) return String(i.query);
         return Object.keys(i).join(', ');
     }
-    /* whether a call's detail is "long" enough to warrant collapse */
-    function callIsLong(item){
-        const i = item.input || {};
-        const blob = JSON.stringify(i, null, 2);
-        return lineCount(blob) > 4 || blob.length > 160 || ('old_string' in i) || ('new_string' in i);
-    }
-    /* pretty input block for the expanded detail */
+    /* pretty input block for the expanded detail (escaped HTML) */
     function inputDetail(item){
         const i = item.input || {};
-        if ('old_string' in i && 'new_string' in i) {
-            return '<p class="detail-label">Replace</p><pre class="code">' + escapeHtml(i.old_string) + '</pre>' +
-                   '<p class="detail-label">With</p><pre class="code">' + escapeHtml(i.new_string) + '</pre>' +
-                   (i.file_path ? '<p class="detail-label">File</p><pre class="code">' + escapeHtml(i.file_path) + '</pre>' : '');
+        if (typeof i === 'object' && 'old_string' in i && 'new_string' in i) {
+            return '<p class="detail-label">Replace</p><pre class="code">' + escapeHtml(String(i.old_string)) + '</pre>' +
+                   '<p class="detail-label">With</p><pre class="code">' + escapeHtml(String(i.new_string)) + '</pre>' +
+                   (i.file_path ? '<p class="detail-label">File</p><pre class="code">' + escapeHtml(String(i.file_path)) + '</pre>' : '');
         }
-        return '<p class="detail-label">Input</p><pre class="code">' + escapeHtml(JSON.stringify(i, null, 2)) + '</pre>';
+        if (typeof i === 'object' && typeof i.command === 'string' && Object.keys(i).every(function(k){ return k === 'command' || k === 'description' || k === 'timeout'; })) {
+            return '<p class="detail-label">Command</p><pre class="code">' + escapeHtml(i.command) + '</pre>' +
+                   (i.description ? '<p class="detail-label">Description</p><pre class="code">' + escapeHtml(String(i.description)) + '</pre>' : '');
+        }
+        return '<p class="detail-label">Input</p><pre class="code">' + escapeHtml(typeof i === 'string' ? i : JSON.stringify(i, null, 2)) + '</pre>';
     }
 
-    /* global map tool_use_id -> tool_result (first occurrence wins on dup ids) */
-    function indexResults(messages){
-        const map = {};
-        messages.forEach(function(m){
-            parseMessageContent(m.content).forEach(function(c){
-                if (c && c.type === 'tool_result' && c.tool_use_id && !(c.tool_use_id in map)) {
-                    map[c.tool_use_id] = { content: c, messageId: m.id };
-                }
+    /* ========================================================================
+       TRANSCRIPT TIMELINE (LAV-121). Deterministic, no model calls, no API change.
+       1. txParts(): each message's content as provider-independent parts.
+       2. txEvents(): the WHOLE session classified once, before anything is drawn,
+          so the edge of a rendered block can never turn a progress note into a
+          final answer.
+       3. buildTranscriptBody(): DOM, TX_BLOCK messages at a time. Transcript text
+          only ever reaches textContent, or renderMarkdown() for assistant text.
+       ====================================================================== */
+    const TX_BLOCK = 200;
+    const TX_COMMAND_TOOLS = new Set(['Bash', 'shell', 'shell_command', 'exec_command', 'local_shell']);
+    const TX_CALL_TYPES = new Set(['tool_use', 'server_tool_use', 'mcp_tool_use', 'function_call', 'custom_tool_call']);
+    const TX_TEXT_TYPES = new Set(['text', 'input_text', 'output_text']);
+    const TX_ATTACHMENT_TYPES = { image: 'Image', image_url: 'Image', input_image: 'Image', document: 'Document', file: 'File', input_file: 'File' };
+
+    function txIsResultType(t){
+        return t === 'tool_result' || t === 'function_call_output' || t === 'custom_tool_call_output' || /_tool_result$/.test(t || '');
+    }
+    function txCallInput(c){
+        if (c.input !== undefined) return c.input;
+        if (typeof c.arguments === 'string') { try { return JSON.parse(c.arguments); } catch (_) { return c.arguments; } }
+        return c.arguments || {};
+    }
+
+    function txParts(msg){
+        const raw = parseMessageContent(msg.content);
+        if (msg.type === 'developer') {
+            const body = raw.map(function(c){ return (c && typeof c === 'object') ? (c.text || '') : String(c); }).join('\n\n').trim();
+            return [{ kind: 'developer', text: body }];
+        }
+        // a JSON array that is not a list of blocks is plain text that happens to parse
+        const items = raw.every(function(c){ return c && typeof c === 'object' && !Array.isArray(c); })
+            ? raw : [{ type: 'text', text: typeof msg.content === 'string' ? msg.content : JSON.stringify(msg.content) }];
+        const parts = [];
+        items.forEach(function(c){
+            const t = c.type;
+            if (TX_TEXT_TYPES.has(t) && typeof c.text === 'string') {
+                if (c.text.trim()) parts.push({ kind: 'text', text: c.text });
+            } else if (t === 'thinking' || t === 'redacted_thinking') {
+                parts.push({ kind: 'thinking', text: String(c.thinking || '').trim(), raw: c });
+            } else if (TX_CALL_TYPES.has(t)) {
+                parts.push({ kind: 'call', id: c.id || c.call_id || null, name: String(c.name || t), input: txCallInput(c), raw: c });
+            } else if (txIsResultType(t)) {
+                parts.push({ kind: 'result', id: c.tool_use_id || c.call_id || null, isError: c.is_error === true, raw: c });
+            } else if (t in TX_ATTACHMENT_TYPES) {
+                parts.push({ kind: 'attachment', label: TX_ATTACHMENT_TYPES[t], raw: c });
+            } else {
+                parts.push({ kind: 'technical', label: t ? String(t) : 'block', raw: c });
+            }
+        });
+        if (!parts.length) parts.push({ kind: 'empty', raw: msg.content });
+        return parts;
+    }
+
+    /* Only content written by the person opens a turn: tool results recorded with
+       role "user" stay in the turn they answer. Inside a turn, assistant text
+       before the last call/result is a progress note, the text after it is the
+       answer. A result with is_error === true is an error entry of its own. */
+    function txEvents(messages){
+        const events = [];
+        let turn = [], turnHasWork = false;
+        function flush(){
+            let lastTool = -1;
+            turn.forEach(function(e, i){ if (e.part.kind === 'call' || e.part.kind === 'result') lastTool = i; });
+            turn.forEach(function(e, i){
+                const k = e.part.kind, assistant = e.role === 'assistant';
+                if (k === 'developer') e.type = 'aside';
+                else if (k === 'result' && e.part.isError) e.type = 'error';
+                else if (k === 'call' || k === 'result') e.type = 'activity';
+                else if (e.role === 'user' && (k === 'text' || k === 'attachment')) e.type = 'user';
+                else if (assistant && k === 'text') e.type = i < lastTool ? 'note' : 'final';
+                else if (assistant && lastTool !== -1) e.type = 'activity';   // thinking, technical, empty
+                else e.type = 'aside';
+                events.push(e);
+            });
+            turn = []; turnHasWork = false;
+        }
+        messages.forEach(function(msg, index){
+            const role = (msg.type === 'user' || msg.type === 'assistant') ? msg.type : (msg.type || 'other');
+            txParts(msg).forEach(function(part){
+                const personal = role === 'user' && (part.kind === 'text' || part.kind === 'attachment');
+                if (personal && turnHasWork) flush();
+                if (!personal) turnHasWork = true;
+                turn.push({ index: index, id: msg.id, msg: msg, role: role, at: msg.timestamp, part: part });
             });
         });
-        return map;
+        flush();
+        return events;
     }
 
-    /* one tool_result row \u2014 used both inside a card and standalone (orphan) */
-    function messageIdAttr(id){
-        return id == null ? '' : ' data-message-id="' + escapeAttr(String(id)) + '"';
+    function txClock(ts){
+        if (!ts) return '';
+        const d = new Date(ts);
+        return isNaN(d) ? '' : d.toLocaleTimeString('it-IT', { hour: '2-digit', minute: '2-digit' });
     }
-
-    function resultRowHtml(res, messageId){
-        const isErr = !!res.is_error;
-        const raw = res.content;
-        const txt = typeof raw === 'string' ? raw : JSON.stringify(raw);
-        const longR = lineCount(txt) > 6;
-        return '<div class="result-row' + (isErr ? ' is-error' : '') + '"' + messageIdAttr(messageId) + '>' +
-            '<span class="result-icon">' + (isErr ? TX_ICONS.err : TX_ICONS.ok) + '</span>' +
-            '<div class="result-body">' +
-                '<div class="result-meta">' + (isErr ? 'Error' : 'Result') +
-                    (res.tool_use_id ? ' <span class="dot">\u00B7</span> ' + escapeHtml(res.tool_use_id) : '') + '</div>' +
-                '<pre class="result-text' + (longR ? ' clamp' : '') + '">' + escapeHtml(txt) + '</pre>' +
-                (longR ? '<button type="button" class="result-expand">Show full result (+' + lineCount(txt) + ' lines)</button>' : '') +
-            '</div>' +
-        '</div>';
+    function txStamp(ts){
+        if (!ts) return '';
+        const d = new Date(ts);
+        return isNaN(d) ? '' : d.toLocaleString('it-IT', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
     }
-
-    /* a single tool_use card WITH its paired result bound inside */
-    function renderToolCard(item, results, consumed){
-        const result = results[item.id];
-        const res = result && result.content;
-        if (res && item.id) consumed.add(item.id);
-        const _inp = item.input || {};
-        const _recognized = _inp.command || _inp.file_path || _inp.pattern || _inp.description;
-        // expandable when long, OR when the preview only shows key names (keeps input VALUES reachable)
-        const long = callIsLong(item) || (Object.keys(_inp).length > 0 && !_recognized);
-        const preview = callPreview(item);
-        const sizeHint = long ? ('+' + lineCount(JSON.stringify(item.input || {}, null, 2)) + ' lines') : '';
-        const headTag = long ? 'button' : 'div';
-        const head =
-            '<' + headTag + ' class="call-row"' + (long ? ' type="button" aria-expanded="false"' : '') + '>' +
-                '<span class="call-icon">' + toolIcon(item.name) + '</span>' +
-                '<span class="call-name">' + escapeHtml(item.name) + '</span>' +
-                '<span class="call-preview">' + escapeHtml(preview) + '</span>' +
-                (long ? '<span class="call-size">' + sizeHint + '</span>' + TX_ICONS.caret : '') +
-            '</' + headTag + '>';
-        const detail = long ? '<div class="call-detail">' + inputDetail(item) + '</div>' : '';
-        const resultHtml = res ? resultRowHtml(res, result.messageId) : '';
-        return '<div class="step-card' + (res && res.is_error ? ' is-error' : '') + '">' + head + detail + resultHtml + '</div>';
+    function txPlural(n, one, many){ return n.toLocaleString() + ' ' + (n === 1 ? one : many); }
+    function txEl(tag, cls, text){
+        const node = document.createElement(tag);
+        if (cls) node.className = cls;
+        if (text !== undefined && text !== null) node.textContent = text;
+        return node;
     }
-
-    /* content items of a message rendered as substeps (thinking / tool_use) */
-    function renderSubsteps(items, results, consumed){
-        let html = '';
-        items.forEach(function(it){
-            if (it.type === 'thinking' || it.type === 'redacted_thinking') {
-                const body = (it.thinking || '').trim();
-                if (!body) {
-                    // encrypted / empty thinking -> ONE muted italic line, no control
-                    html += '<div class="substep"><div class="think-line">' + TX_ICONS.brain +
-                            'Extended thinking \u2014 encrypted, no readable content</div></div>';
-                } else {
-                    const lc = lineCount(body);
-                    if (lc > 4) {
-                        // long thinking: collapsible, preview = first line + size hint
-                        html += '<div class="substep"><div class="step-card">' +
-                            '<button class="call-row" type="button" aria-expanded="false">' +
-                                '<span class="call-icon">' + TX_ICONS.brain + '</span>' +
-                                '<span class="call-name">Thinking</span>' +
-                                '<span class="call-preview">' + escapeHtml(body.split('\n')[0]) + '</span>' +
-                                '<span class="call-size">+' + lc + ' lines</span>' + TX_ICONS.caret +
-                            '</button><div class="call-detail"><pre class="code">' + escapeHtml(body) + '</pre></div>' +
-                            '</div></div>';
-                    } else if (lc > 1) {
-                        // 2-4 readable lines: shown wrapped + open, no control (never clipped)
-                        html += '<div class="substep"><div class="step-card open">' +
-                            '<div class="call-row"><span class="call-icon">' + TX_ICONS.brain + '</span>' +
-                            '<span class="call-name">Thinking</span></div>' +
-                            '<div class="call-detail"><pre class="code">' + escapeHtml(body) + '</pre></div>' +
-                            '</div></div>';
-                    } else {
-                        // single readable line: inline, no control
-                        html += '<div class="substep"><div class="step-card open">' +
-                            '<div class="call-row"><span class="call-icon">' + TX_ICONS.brain + '</span>' +
-                            '<span class="call-name">Thinking</span>' +
-                            '<span class="call-preview">' + escapeHtml(body) + '</span></div>' +
-                            '</div></div>';
-                    }
+    function txTime(ts){
+        const t = txEl('time', '', txClock(ts));
+        if (ts) { t.dateTime = ts; t.title = formatTimestamp(ts); }
+        return t;
+    }
+    function txFirstLine(s, max){
+        const line = String(s || '').split('\n').find(function(l){ return l.trim(); }) || '';
+        return line.length > (max || 140) ? line.slice(0, max || 140) + '\u2026' : line;
+    }
+    function txResultText(raw){
+        const c = raw.content !== undefined ? raw.content : raw.output;
+        if (typeof c === 'string') return c;
+        if (Array.isArray(c)) {
+            return c.map(function(b){
+                if (b && typeof b === 'object') {
+                    if (typeof b.text === 'string') return b.text;
+                    if (b.type === 'image') return '[image]';
                 }
-            } else if (it.type === 'tool_use') {
-                html += '<div class="substep">' + renderToolCard(it, results, consumed) + '</div>';
-            }
-            // tool_result items are bound via the pairing map, not rendered here
+                return typeof b === 'string' ? b : JSON.stringify(b, null, 2);
+            }).join('\n');
+        }
+        return c === undefined ? JSON.stringify(raw, null, 2) : JSON.stringify(c, null, 2);
+    }
+    function txTokensNode(msg){
+        if (!(msg.tokens_in || msg.tokens_out)) return null;
+        const span = txEl('span', 'role-sub');
+        span.append(' \u00B7 ', tokenNode(msg.tokens_in || 0), ' in / ', tokenNode(msg.tokens_out || 0), ' out');
+        return span;
+    }
+    function txTokensText(msg){
+        if (!(msg.tokens_in || msg.tokens_out)) return '';
+        return ' \u00B7 ' + formatTokensExact(msg.tokens_in || 0) + ' in / ' + formatTokensExact(msg.tokens_out || 0) + ' out';
+    }
+
+    /* group subagent children whose start timestamps fall within a window (parallel
+       fan-out). Returns [{ t, items:[child,...] }] sorted by time. */
+    function groupChildrenByTime(children, windowMs){
+        const withT = (children || [])
+            .map(function(c){ return { c: c, t: c.timestamp ? Date.parse(c.timestamp) : NaN }; })
+            .filter(function(x){ return !isNaN(x.t); })
+            .sort(function(a, b){ return a.t - b.t; });
+        const groups = [];
+        withT.forEach(function(x){
+            const last = groups[groups.length - 1];
+            if (last && x.t - last.t <= windowMs) { last.items.push(x.c); }
+            else { groups.push({ t: x.t, items: [x.c] }); }
         });
-        return html;
-    }
-
-    /* LAV-109: instructions the harness sent with role "developer" (Codex's base
-       prompt, app context, multi-agent role...). Not said by anyone in the
-       conversation: one collapsed card, first line as preview. */
-    function renderDeveloperTurn(items, messageId){
-        const body = items.filter(function(i){ return i.type === 'text' && i.text; })
-            .map(function(i){ return i.text; }).join('\n\n').trim();
-        if (!body) return '';
-        const first = body.split('\n').find(function(l){ return l.trim(); }) || '';
-        return '<div class="turn turn--developer"' + messageIdAttr(messageId) + '><div class="step-card">' +
-            '<button class="call-row" type="button" aria-expanded="false">' +
-                '<span class="call-icon">' + TX_ICONS._default + '</span>' +
-                '<span class="call-name">Codex instructions</span>' +
-                '<span class="call-preview">' + escapeHtml(first) + '</span>' +
-                '<span class="call-size">+' + lineCount(body) + ' lines</span>' + TX_ICONS.caret +
-            '</button><div class="call-detail"><pre class="code">' + escapeHtml(body) + '</pre></div>' +
-            '</div></div>';
-    }
-
-    /* a full turn \u2014 keyed on msg.type (real API field), NOT msg.role */
-    function renderTurn(msg, results, consumed){
-        const items = parseMessageContent(msg.content);
-        if (msg.type === 'developer') return renderDeveloperTurn(items, msg.id);
-        const isUser = msg.type === 'user';
-
-        // user turn that is ONLY tool_results = continuation -> skip the empty shell.
-        // Do NOT mark these consumed here: paired results are already consumed by
-        // renderToolCard; leaving unpaired ones unconsumed lets the orphan pass render
-        // them so a truly unpaired tool_result never vanishes.
-        const onlyResults = isUser && items.length > 0 && items.every(function(i){ return i.type === 'tool_result'; });
-        if (onlyResults) {
-            return '';
-        }
-
-        const texts = items.filter(function(i){ return i.type === 'text' && i.text; });
-        const subItems = items.filter(function(i){ return i.type !== 'text' && i.type !== 'tool_result'; });
-        const cls = isUser ? 'user' : 'assistant';
-        const roleName = isUser ? 'You' : 'Agent';
-        const tk = (msg.tokens_in || msg.tokens_out)
-            ? ' <span class="role-sub">\u00B7 ' + formatNumber(msg.tokens_in || 0) + ' in / ' + formatNumber(msg.tokens_out || 0) + ' out</span>'
-            : '';
-        const stepsHtml = subItems.length
-            ? ' <span class="turn-steps">· ' + subItems.length + (subItems.length === 1 ? ' step' : ' steps') + '</span>'
-            : '';
-        const label = '<div class="turn-label">' + roleName + tk + stepsHtml + '</div>';
-
-        let textHtml = texts.map(function(t){ return '<div class="turn-text">' + escapeHtml(t.text) + '</div>'; }).join('');
-        const subInner = renderSubsteps(subItems, results, consumed);
-        const subHtml = subInner ? '<div class="substeps">' + subInner + '</div>' : '';
-
-        if (!textHtml && !subHtml) {
-            // empty-message fallback: raw escaped content, or muted "(empty message)"
-            const raw = typeof msg.content === 'string' ? msg.content : JSON.stringify(msg.content);
-            if (raw && raw !== '[]' && raw !== '""') {
-                textHtml = '<div class="turn-text">' + escapeHtml(raw) + '</div>';
-            } else {
-                textHtml = '<div class="turn-text is-empty">(empty message)</div>';
-            }
-        }
-
-        return '<div class="turn turn--' + cls + '"' + messageIdAttr(msg.id) + '>' + label + textHtml + subHtml + '</div>';
+        return groups;
     }
 
     /* breadcrumb to parent (navigation via opts.onOpenInteraction) */
@@ -2565,7 +2595,7 @@
             const projId = (child.project_id != null) ? child.project_id : (interaction.project_id != null ? interaction.project_id : '');
             const label = child.meta_summary || child.summary || child.display || child.agent_id || '(derived session)';
             const agentTag = child.agent_id ? '<span class="di-agent">\u00B7 ' + escapeHtml(child.agent_id) + '</span>' : '';
-            const tokens = formatNumber(child.total_tokens) + ' tokens';
+            const tokens = tokenHtml(child.total_tokens, { unit: true });
             const cost = '$' + (child.cost_usd || 0).toLocaleString('en-US', {minimumFractionDigits: 2, maximumFractionDigits: 2});
             // tool-name chips from tools_used (JSON array string), de-duped, capped
             let tools = [];
@@ -2590,70 +2620,278 @@
             '<div class="tx-derived-list">' + items + '</div></div>';
     }
 
-    /* group subagent children whose start timestamps fall within a window (parallel
-       fan-out). Returns [{ t, items:[child,...] }] sorted by time. */
-    function groupChildrenByTime(children, windowMs){
-        const withT = (children || [])
-            .map(function(c){ return { c: c, t: c.timestamp ? Date.parse(c.timestamp) : NaN }; })
-            .filter(function(x){ return !isNaN(x.t); })
-            .sort(function(a, b){ return a.t - b.t; });
-        const groups = [];
-        withT.forEach(function(x){
-            const last = groups[groups.length - 1];
-            if (last && x.t - last.t <= windowMs) { last.items.push(x.c); }
-            else { groups.push({ t: x.t, items: [x.c] }); }
+    /* The session as DOM. Returns { node, reveal(messageId), renderUpTo(n), rendered() }. */
+    function buildTranscriptBody(messages, interaction){
+        const node = txEl('div', 'tx-stream');
+        const flow = txEl('div', 'tx-flow');
+        const more = txEl('button', 'tx-more');
+        more.type = 'button';
+        node.append(flow, more);
+
+        const events = txEvents(messages);
+        const callsById = {}, resultsById = {};
+        events.forEach(function(e){
+            const p = e.part;
+            if (p.kind === 'call' && p.id && !(p.id in callsById)) callsById[p.id] = e;
+            if (p.kind === 'result' && p.id && !(p.id in resultsById)) resultsById[p.id] = e;
         });
-        return groups;
-    }
+        const pid = (interaction && interaction.project_id != null) ? interaction.project_id : '';
+        const markers = groupChildrenByTime((interaction && interaction.children) || [], 2000);
 
-    /* inline marker anchored where one or more subagents were spawned */
-    function renderAgentMarker(group, interaction){
-        const pid = (interaction.project_id != null) ? interaction.project_id : '';
-        const agents = group.items.map(function(c){
-            const sid = c.session_id || '';
-            const projId = (c.project_id != null) ? c.project_id : pid;
-            const name = c.meta_summary || c.summary || c.display || c.agent_id || 'subagent';
-            return '<button type="button" class="tam-agent" data-nav-session="' + escapeAttr(sid) +
-                '" data-nav-project="' + escapeAttr(String(projId)) + '" title="' + escapeAttr(name) + '">' +
-                '↳ ' + escapeHtml(String(name).slice(0, 60)) + '</button>';
-        }).join('');
-        const n = group.items.length;
-        return '<div class="tx-agent-marker">' +
-            '<span class="tam-head">⇉ ' + n + (n === 1 ? ' subagent started' : ' subagents started') + '</span>' +
-            '<span class="tam-agents">' + agents + '</span>' +
-            '</div>';
-    }
+        let ei = 0, mi = 0, rendered = 0, lastIndex = -1;
+        let timeline = null, group = null, bubble = null, answer = null;
 
-    /* assemble the turn-stream body (breadcrumb + derived + turns + orphans) */
-    function buildTranscriptBody(messages, results, consumed, interaction){
-        let html = renderBreadcrumb(interaction) + renderDerived(interaction);
-        // subagent-spawn markers woven in by timestamp (fan-out grouped in a 2s window)
-        const markerGroups = groupChildrenByTime((interaction && interaction.children) || [], 2000);
-        let mi = 0;
-        messages.forEach(function(msg){
-            const mt = msg.timestamp ? Date.parse(msg.timestamp) : NaN;
-            while (mi < markerGroups.length && !isNaN(mt) && markerGroups[mi].t <= mt) {
-                html += renderAgentMarker(markerGroups[mi], interaction);
-                mi++;
+        function point(cls){
+            if (!timeline) {
+                timeline = txEl('ol', 'tx-steps');
+                timeline.setAttribute('aria-label', 'Agent activity');
+                flow.appendChild(timeline);
             }
-            html += renderTurn(msg, results, consumed);
-        });
-        while (mi < markerGroups.length) { html += renderAgentMarker(markerGroups[mi], interaction); mi++; }
-        // any UNCONSUMED tool_result (orphan / unpaired) must still render
-        let orphans = '';
-        messages.forEach(function(msg){
-            parseMessageContent(msg.content).forEach(function(c){
-                if (c && c.type === 'tool_result') {
-                    if (c.tool_use_id) { if (consumed.has(c.tool_use_id)) return; consumed.add(c.tool_use_id); }
-                    orphans += '<div class="substep">' + resultRowHtml(c, msg.id) + '</div>';
-                }
-            });
-        });
-        if (orphans) {
-            html += '<div class="turn turn--assistant"><div class="turn-label">Tool results <span class="role-sub">\u00B7 unpaired</span></div>' +
-                    '<div class="substeps">' + orphans + '</div></div>';
+            const li = txEl('li', 'tx-step ' + cls);
+            timeline.appendChild(li);
+            bubble = null; answer = null;
+            return li;
         }
-        return html;
+        function endGroup(){
+            if (group) { refreshGroup(group); group = null; }
+        }
+        function endTimeline(){ endGroup(); timeline = null; }
+
+        function callName(id){ return (id && callsById[id]) ? callsById[id].part.name : ''; }
+
+        function refreshGroup(g){
+            if (!g.dirty) return;
+            g.dirty = false;
+            const calls = g.events.filter(function(e){ return e.part.kind === 'call'; });
+            const results = g.events.filter(function(e){ return e.part.kind === 'result'; });
+            let label = 'Technical details';
+            if (calls.length) {
+                label = calls.every(function(e){ return TX_COMMAND_TOOLS.has(e.part.name); })
+                    ? txPlural(calls.length, 'command', 'commands')
+                    : txPlural(calls.length, 'tool call', 'tool calls');
+            } else if (results.length) {
+                label = txPlural(results.length, 'tool result', 'tool results');
+            }
+            const names = [];
+            (calls.length ? calls.map(function(e){ return e.part.name; }) : results.map(function(e){ return callName(e.part.id); }))
+                .forEach(function(n){ if (n && names.indexOf(n) < 0) names.push(n); });
+            // green = every call has a recorded result somewhere in the session; not a success claim
+            const complete = calls.length > 0 && calls.every(function(e){ return e.part.id && resultsById[e.part.id]; });
+            g.li.classList.toggle('is-returned', complete);
+            const summary = txEl('summary');
+            summary.append(txEl('span', 'tx-group-label', label), txEl('i', 'tx-chevron'));
+            if (names.length) {
+                summary.appendChild(txEl('span', 'tx-group-names', names.slice(0, 3).join(', ') + (names.length > 3 ? ', \u2026' : '')));
+            }
+            if (complete) summary.appendChild(txEl('span', 'sr-only', '. All calls have a recorded result'));
+            summary.appendChild(txTime(g.events[0].at));
+            summary.title = complete ? 'All calls have a recorded result' : (calls.length ? 'Some calls have no recorded result' : '');
+            const old = g.details.querySelector(':scope > summary');
+            if (old) old.replaceWith(summary); else g.details.prepend(summary);
+        }
+
+        /* item bodies are built on first open: results can be large */
+        function fill(d){
+            if (d._filled || !d._event) return;
+            d._filled = true;
+            const e = d._event, p = e.part, body = txEl('div', 'tx-item-body');
+            if (p.kind === 'call') {
+                const box = txEl('div');
+                box.innerHTML = inputDetail(p);   // escaped by inputDetail
+                body.appendChild(box);
+            } else if (p.kind === 'result') {
+                body.appendChild(txEl('pre', 'code', txResultText(p.raw)));
+            } else if (p.kind === 'thinking') {
+                body.appendChild(p.text ? txEl('pre', 'code', p.text) : txEl('p', 'tx-item-meta', 'Encrypted, no readable content.'));
+            } else if (p.kind === 'developer') {
+                body.appendChild(txEl('pre', 'code', p.text));
+            } else {
+                body.appendChild(txEl('pre', 'code', typeof p.raw === 'string' ? p.raw : JSON.stringify(p.raw, null, 2)));
+            }
+            const meta = [];
+            if (p.kind === 'call' && p.id) meta.push('Call id ' + p.id + (resultsById[p.id] ? '' : ' \u00B7 no recorded result'));
+            if (p.kind === 'result') meta.push(p.id ? ('Call id ' + p.id + (callsById[p.id] ? '' : ' \u00B7 no matching call')) : 'No call id');
+            const tk = txTokensText(e.msg);
+            if (tk) meta.push(tk.slice(3));
+            meta.push(e.role + ' \u00B7 ' + formatTimestamp(e.at));
+            body.appendChild(txEl('p', 'tx-item-meta', meta.join(' \u00B7 ')));
+            d.appendChild(body);
+        }
+        function disclosure(cls, e){
+            const d = txEl('details', cls);
+            d._event = e;
+            if (e.id != null) d.setAttribute('data-message-id', String(e.id));
+            d.addEventListener('toggle', function(){ if (d.open) fill(d); });
+            return d;
+        }
+        function item(e){
+            const p = e.part;
+            let label, preview = '';
+            if (p.kind === 'call') { label = 'Tool call \u00B7 ' + p.name; preview = txFirstLine(callPreview(p)); }
+            else if (p.kind === 'result') {
+                const n = callName(p.id);
+                label = 'Tool result' + (n ? ' \u00B7 ' + n : ' \u00B7 unpaired');
+                preview = txFirstLine(txResultText(p.raw));
+            }
+            else if (p.kind === 'thinking') { label = 'Thinking'; preview = p.text ? txFirstLine(p.text) : 'no readable content'; }
+            else if (p.kind === 'empty') { label = 'Empty message'; }
+            else { label = 'Technical details \u00B7 ' + p.label; }
+            const d = disclosure('tx-item', e);
+            const s = txEl('summary');
+            s.append(txEl('span', 'tx-item-label', label), txEl('i', 'tx-chevron'), txEl('span', 'tx-item-preview', preview), txTime(e.at));
+            d.appendChild(s);
+            return d;
+        }
+        function aside(e){
+            const p = e.part;
+            const labels = { developer: 'Codex instructions', thinking: 'Thinking', empty: '(empty message)', attachment: 'Attachment in the original' };
+            const d = disclosure('tx-aside', e);
+            const s = txEl('summary');
+            let preview = '';
+            if (p.kind === 'developer') preview = txFirstLine(p.text, 100);
+            else if (p.kind === 'thinking') preview = p.text ? txFirstLine(p.text, 100) : 'no readable content';
+            else if (p.kind === 'text') preview = txFirstLine(p.text, 100);
+            s.append(txEl('span', '', labels[p.kind] || (p.kind === 'text' ? (e.role.charAt(0).toUpperCase() + e.role.slice(1)) : 'Technical details \u00B7 ' + (p.label || p.kind))),
+                     txEl('i', 'tx-chevron'), txEl('span', 'tx-item-preview', preview), txTime(e.at));
+            d.appendChild(s);
+            return d;
+        }
+        function head(role, e){
+            const h = txEl('div', 'tx-msg-head', role + (e.at ? ' \u00B7 ' + txStamp(e.at) : ''));
+            return h;
+        }
+
+        function renderMarker(g){
+            endGroup();
+            const li = point('tx-step--agents');
+            li.appendChild(txEl('span', 'tam-head', txPlural(g.items.length, 'subagent started', 'subagents started')));
+            g.items.forEach(function(c){
+                const name = c.meta_summary || c.summary || c.display || c.agent_id || 'subagent';
+                const b = txEl('button', 'tam-agent', '\u21B3 ' + String(name).slice(0, 60));
+                b.type = 'button';
+                b.title = name;
+                b.setAttribute('data-nav-session', c.session_id || '');
+                b.setAttribute('data-nav-project', String(c.project_id != null ? c.project_id : pid));
+                li.appendChild(b);
+            });
+        }
+
+        function renderEvent(e){
+            const p = e.part;
+            if (e.type === 'activity') {
+                if (!group) {
+                    const li = point('tx-step--group');
+                    const d = txEl('details', 'tx-group');
+                    const body = txEl('div', 'tx-group-body');
+                    d.appendChild(body);
+                    li.appendChild(d);
+                    group = { li: li, details: d, body: body, events: [], dirty: true };
+                }
+                group.events.push(e);
+                group.dirty = true;
+                group.body.appendChild(item(e));
+                return;
+            }
+            endGroup();
+            if (e.type === 'note') {
+                const li = point('tx-step--note');
+                li.setAttribute('data-message-id', String(e.id));
+                li.title = 'Agent \u00B7 ' + formatTimestamp(e.at) + txTokensText(e.msg);
+                const row = txEl('div', 'tx-note');
+                row.append(renderMarkdown(p.text), txTime(e.at));
+                li.appendChild(row);
+            } else if (e.type === 'error') {
+                const li = point('tx-step--error');
+                const d = disclosure('tx-error', e);
+                const s = txEl('summary');
+                const text = txResultText(p.raw);
+                s.append(txEl('span', 'tx-group-label', 'Tool error'), txEl('i', 'tx-chevron'));
+                const n = callName(p.id);
+                if (n) s.appendChild(txEl('span', 'tx-group-names', n));
+                s.append(txEl('span', 'tx-error-preview', txFirstLine(text)), txTime(e.at));
+                d.appendChild(s);
+                d.addEventListener('toggle', function(){
+                    if (!d.open || d._built) return;
+                    d._built = true;
+                    const body = txEl('div', 'tx-error-body');
+                    body.append(txEl('pre', 'code', text),
+                        txEl('p', 'tx-item-meta', (p.id ? 'Call id ' + p.id : 'No call id') + ' \u00B7 ' + formatTimestamp(e.at)));
+                    d.appendChild(body);
+                });
+                d._filled = true;   // its own body, not fill()
+                li.appendChild(d);
+            } else if (e.type === 'user') {
+                endTimeline();
+                answer = null;
+                if (!bubble || bubble._index !== e.index) {
+                    bubble = txEl('div', 'tx-msg tx-msg--user');
+                    bubble._index = e.index;
+                    bubble.setAttribute('data-message-id', String(e.id));
+                    bubble.appendChild(head('You', e));
+                    flow.appendChild(bubble);
+                }
+                if (p.kind === 'attachment') bubble.appendChild(txEl('div', 'tx-attachment', 'Attachment in the original: ' + p.label));
+                else bubble.appendChild(txEl('div', 'tx-msg-text', p.text));
+            } else if (e.type === 'final') {
+                endTimeline();
+                bubble = null;
+                if (!answer || answer._index !== e.index) {
+                    answer = txEl('div', 'tx-msg tx-msg--agent');
+                    answer._index = e.index;
+                    answer.setAttribute('data-message-id', String(e.id));
+                    const h = head('Agent', e);
+                    const tk = txTokensNode(e.msg);
+                    if (tk) h.appendChild(tk);
+                    answer.appendChild(h);
+                    flow.appendChild(answer);
+                }
+                answer.appendChild(renderMarkdown(p.text));
+            } else {
+                endTimeline();
+                bubble = null; answer = null;
+                flow.appendChild(aside(e));
+            }
+        }
+
+        function renderUpTo(limit){
+            limit = Math.min(messages.length, limit);
+            while (ei < events.length && events[ei].index < limit) {
+                const e = events[ei++];
+                if (e.index !== lastIndex) {
+                    lastIndex = e.index;
+                    const t = e.at ? Date.parse(e.at) : NaN;
+                    while (mi < markers.length && !isNaN(t) && markers[mi].t <= t) renderMarker(markers[mi++]);
+                }
+                renderEvent(e);
+            }
+            rendered = Math.max(rendered, limit);
+            if (rendered >= messages.length) {
+                while (mi < markers.length) renderMarker(markers[mi++]);
+            }
+            // a group still open may continue in the next block: refresh, keep it open
+            if (group) refreshGroup(group);
+            more.hidden = rendered >= messages.length;
+            more.textContent = 'Show more messages (' + rendered.toLocaleString() + ' of ' + messages.length.toLocaleString() + ')';
+        }
+        more.addEventListener('click', function(){ renderUpTo(rendered + TX_BLOCK); });
+
+        /* Render up to the message, open every disclosure around it, return its element. */
+        function reveal(messageId){
+            const key = String(messageId);
+            const idx = messages.findIndex(function(m){ return String(m.id) === key; });
+            if (idx < 0) return null;
+            if (idx >= rendered) renderUpTo(Math.ceil((idx + 1) / TX_BLOCK) * TX_BLOCK);
+            const target = flow.querySelector('[data-message-id="' + key.replace(/["\\]/g, '\\$&') + '"]');
+            if (!target) return null;
+            for (let d = target.closest('details'); d; d = d.parentElement ? d.parentElement.closest('details') : null) {
+                d.open = true;
+                fill(d);
+            }
+            return target;
+        }
+
+        renderUpTo(TX_BLOCK);
+        return { node: node, reveal: reveal, renderUpTo: renderUpTo, rendered: function(){ return rendered; } };
     }
 
     /* component header (.tx-head) \u2014 title + neutral meta chips + close */
@@ -2670,8 +2908,8 @@
             '<div class="tx-meta">' +
                 '<span>' + escapeHtml(formatTimestamp(interaction.timestamp)) + '</span><span class="dot">\u00B7</span>' +
                 '<span><b>' + messages.length + '</b> messages</span><span class="dot">\u00B7</span>' +
-                '<span><b>' + formatNumber(tokens) + '</b> tokens' +
-                    (split ? ' (main ' + formatNumber(split.own.tokens.total) + ' \u00B7 subagents ' + formatNumber(split.subagents.tokens.total) + ')' : '') +
+                '<span><b>' + tokenHtml(tokens) + '</b> tokens' +
+                    (split ? ' (main ' + tokenHtml(split.own.tokens.total) + ' \u00B7 subagents ' + tokenHtml(split.subagents.tokens.total) + ')' : '') +
                 '</span><span class="dot">\u00B7</span>' +
                 '<span><b>' + money(cost) + '</b>' +
                     (split ? ' (main ' + money(split.own.cost_usd) + ' \u00B7 subagents ' + money(split.subagents.cost_usd) + ')' : '') +
@@ -2691,24 +2929,24 @@
         opts = opts || {};
         const interaction = data.interaction || data;
         const messages = data.messages || [];
-        const results = indexResults(messages);
-        const consumed = new Set();
-
-        const bodyInner = messages.length
-            ? buildTranscriptBody(messages, results, consumed, interaction)
-            : '<div class="empty-state"><h3>No messages in this interaction</h3></div>';
-
         host.innerHTML =
             '<div class="tx">' +
                 renderTxHead(interaction, messages, data.cost_profile) +
                 '<div class="tx-aux"></div>' +
-                '<div class="tx-body">' + bodyInner + '</div>' +
+                '<div class="tx-body">' + renderBreadcrumb(interaction) + renderDerived(interaction) + '</div>' +
             '</div>';
 
         const root = host.querySelector('.tx');
         const headEl = root.querySelector('.tx-head');
         const auxEl = root.querySelector('.tx-aux');
         const bodyEl = root.querySelector('.tx-body');
+        let transcript = null;
+        if (messages.length) {
+            transcript = buildTranscriptBody(messages, interaction);
+            bodyEl.appendChild(transcript.node);
+        } else {
+            bodyEl.insertAdjacentHTML('beforeend', '<div class="empty-state"><h3>No messages in this interaction</h3></div>');
+        }
 
         // event-delegated wiring scoped to the component root
         function onClick(e){
@@ -2729,24 +2967,10 @@
                 dHead.setAttribute('aria-expanded', open ? 'true' : 'false');
                 return;
             }
-            const callBtn = e.target.closest('button.call-row');
-            if (callBtn) {
-                const card = callBtn.closest('.step-card');
-                const open = card.classList.toggle('open');
-                callBtn.setAttribute('aria-expanded', open ? 'true' : 'false');
-                return;
-            }
-            const exp = e.target.closest('.result-expand');
-            if (exp) {
-                const pre = exp.parentElement.querySelector('.result-text');
-                if (pre) pre.classList.remove('clamp');
-                exp.remove();
-                return;
-            }
         }
         root.addEventListener('click', onClick);
 
-        return { root: root, headEl: headEl, auxEl: auxEl, bodyEl: bodyEl,
+        return { root: root, headEl: headEl, auxEl: auxEl, bodyEl: bodyEl, transcript: transcript,
                  destroy: function(){ root.removeEventListener('click', onClick); } };
     }
 
@@ -2917,28 +3141,33 @@
         wireSurfaceToggle(_txMount);
         applyCompactPref(_txMount.root);
 
+        var transcript = _txMount.transcript;
+        var message = null;
         if (restore) {
             _setCompact(_txMount.root, restore.compact);
             if (restore.activeTab === 'cost') {
                 var costTab = _txMount.auxEl.querySelector('#txTabCost');
                 if (costTab) costTab.click();
             }
-            if (restore.scrollTop && _txMount.bodyEl) { _txMount.bodyEl.scrollTop = restore.scrollTop; }
+            // same rendered blocks as on the other surface, before the scroll offset
+            if (transcript && restore.rendered) transcript.renderUpTo(restore.rendered);
         }
+        // LAV-121: a message inside a closed group or a block not rendered yet is
+        // rendered and its disclosures opened before it is brought into view.
+        if (transcript && /^[0-9]+$/.test(data._messageId || '')) {
+            message = transcript.reveal(data._messageId);
+            if (message) message.classList.add('message-target');
+        }
+        if (restore && restore.scrollTop && _txMount.bodyEl) { _txMount.bodyEl.scrollTop = restore.scrollTop; }
 
         var closeBtn = _txMount.headEl.querySelector('.tx-close');
         if (closeBtn) closeBtn.focus();
-        if (/^[0-9]+$/.test(data._messageId || '')) {
-            var message = _txMount.bodyEl.querySelector('[data-message-id="' + data._messageId + '"]');
-            if (message) {
-                message.classList.add('message-target');
-                if (!restore) {
-                    _setCompact(_txMount.root, false);
-                    message.tabIndex = -1;
-                    message.focus({ preventScroll: true });
-                    message.scrollIntoView({ block: 'center', inline: 'nearest' });
-                }
-            }
+        if (message && !restore) {
+            _setCompact(_txMount.root, false);
+            var focusEl = message.tagName === 'DETAILS' ? message.querySelector(':scope > summary') : message;
+            if (focusEl !== message) message.removeAttribute('tabindex'); else message.tabIndex = -1;
+            focusEl.focus({ preventScroll: true });
+            message.scrollIntoView({ block: 'center', inline: 'nearest' });
         }
         return _txMount;
     }
@@ -2996,6 +3225,7 @@
         var restore = {
             compact: _txMount.root.classList.contains('tx--compact'),
             scrollTop: _txMount.bodyEl ? _txMount.bodyEl.scrollTop : 0,
+            rendered: _txMount.transcript ? _txMount.transcript.rendered() : 0,
             activeTab: (activeTabEl && activeTabEl.dataset) ? activeTabEl.dataset.modalTab : 'transcript'
         };
         var fromMode = _openMode;
@@ -3484,20 +3714,20 @@
             totalRows.forEach(function(r) {
                 totHtml += '<tr style="border-bottom: 1px solid #F2F2F2;">';
                 totHtml += '<td style="padding: 8px;">' + r[0] + '</td>';
-                totHtml += '<td style="padding: 8px; text-align: right; color: #666;">' + (r[1] || 0).toLocaleString() + '</td>';
+                totHtml += '<td style="padding: 8px; text-align: right; color: #666;">' + tokenHtml(r[1]) + '</td>';
                 totHtml += '<td style="padding: 8px; text-align: right; color: #00D35D;">$' + (r[2] || 0).toFixed(4) + '</td>';
                 totHtml += '</tr>';
             });
             totHtml += '<tr style="border-top: 2px solid #E5E5E5; font-weight: 700;">';
             totHtml += '<td style="padding: 8px;">TOTAL</td>';
-            totHtml += '<td style="padding: 8px; text-align: right;">' + totTokens.toLocaleString() + '</td>';
+            totHtml += '<td style="padding: 8px; text-align: right;">' + tokenHtml(totTokens) + '</td>';
             totHtml += '<td style="padding: 8px; text-align: right; color: #00D35D;">$' + (ct.total || 0).toFixed(4) + '</td>';
             totHtml += '</tr>';
             if (hasSubagents) {
                 [['Main session', own], ['Subagents (' + subs.count + ' session' + (subs.count === 1 ? '' : 's') + ')', subs]].forEach(function(r) {
                     totHtml += '<tr style="border-top: 1px solid #F2F2F2;">';
                     totHtml += '<td style="padding: 8px;">' + r[0] + '</td>';
-                    totHtml += '<td style="padding: 8px; text-align: right; color: #666;">' + r[1].tokens.total.toLocaleString() + '</td>';
+                    totHtml += '<td style="padding: 8px; text-align: right; color: #666;">' + tokenHtml(r[1].tokens.total) + '</td>';
                     totHtml += '<td style="padding: 8px; text-align: right; color: #00D35D;">$' + r[1].cost_usd.toFixed(4) + '</td>';
                     totHtml += '</tr>';
                 });
@@ -3540,10 +3770,10 @@
                 tblHtml += '<td style="padding: 6px; color: #666; font-size: 0.72rem;">' + escapeHtml((t.timestamp || '').replace('T', ' ').slice(0, 19)) + '</td>';
                 tblHtml += modelCell(t.model);
                 tblHtml += agentCell(t);
-                tblHtml += '<td style="padding: 6px; text-align: right; color: #666;">' + (t.input_tokens || 0).toLocaleString() + '</td>';
-                tblHtml += '<td style="padding: 6px; text-align: right; color: #666;">' + (t.output_tokens || 0).toLocaleString() + '</td>';
-                tblHtml += '<td style="padding: 6px; text-align: right; color: #666;">' + (t.cache_creation_tokens || 0).toLocaleString() + '</td>';
-                tblHtml += '<td style="padding: 6px; text-align: right; color: #666;">' + (t.cache_read_tokens || 0).toLocaleString() + '</td>';
+                tblHtml += '<td style="padding: 6px; text-align: right; color: #666;">' + tokenHtml(t.input_tokens) + '</td>';
+                tblHtml += '<td style="padding: 6px; text-align: right; color: #666;">' + tokenHtml(t.output_tokens) + '</td>';
+                tblHtml += '<td style="padding: 6px; text-align: right; color: #666;">' + tokenHtml(t.cache_creation_tokens) + '</td>';
+                tblHtml += '<td style="padding: 6px; text-align: right; color: #666;">' + tokenHtml(t.cache_read_tokens) + '</td>';
                 tblHtml += '<td style="padding: 6px; text-align: right; color: #00D35D;">$' + (t.cost_usd || 0).toFixed(4) + '</td>';
                 tblHtml += '<td style="padding: 6px; text-align: right; font-weight: 600;">$' + (t.cumulative_cost || 0).toFixed(4) + '</td>';
                 tblHtml += '</tr>';

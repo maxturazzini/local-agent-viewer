@@ -1063,9 +1063,14 @@
         }
     </style>
     <link rel="stylesheet" href="date-picker.css">
+    <style>
+        .tok { white-space: nowrap; }
+        .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
+    </style>
     <link rel="stylesheet" href="day-view.css">
     <link rel="stylesheet" href="time-intelligence.css">
     <script src="date-picker.js"></script>
+    <script src="format.js"></script>
 </head>
 <body>
 
@@ -1865,6 +1870,15 @@
     };
 
     // ===== UTILITY =====
+    // LAV-121: token axes compact, token tooltips compact + exact.
+    const TOKEN_TICKS = { callback: v => formatTokens(v) };
+    function tokenTooltip(labelOf) {
+        return { callbacks: { label: ctx => {
+            const v = (ctx.parsed && typeof ctx.parsed === 'object') ? (ctx.parsed.x != null && ctx.chart.options.indexAxis === 'y' ? ctx.parsed.x : ctx.parsed.y) : ctx.raw;
+            return (labelOf ? labelOf(ctx) : (ctx.dataset.label || ctx.label)) + ': ' + formatTokens(v) + ' (' + formatTokensExact(v) + ')';
+        } } };
+    }
+
     function formatNumber(n) {
         if (n == null) return '0';
         if (n >= 1_000_000_000) return (n / 1_000_000_000).toFixed(1) + 'B';
@@ -2324,7 +2338,7 @@
             let dbHtml = '';
             if (state.data) {
                 dbHtml += `<div class="settings-info-row"><span class="key">Total sessions</span><span class="val">${formatNumber(state.data.total_interactions || 0)}</span></div>`;
-                dbHtml += `<div class="settings-info-row"><span class="key">Total tokens</span><span class="val">${formatNumber(state.data.total_tokens || 0)}</span></div>`;
+                dbHtml += `<div class="settings-info-row"><span class="key">Total tokens</span><span class="val">${tokenHtml(state.data.total_tokens)}</span></div>`;
                 dbHtml += `<div class="settings-info-row"><span class="key">Projects</span><span class="val">${state.projects.length}</span></div>`;
                 dbHtml += `<div class="settings-info-row"><span class="key">Users</span><span class="val">${state.users.length}</span></div>`;
                 dbHtml += `<div class="settings-info-row"><span class="key">Hosts</span><span class="val">${state.hosts.length}</span></div>`;
@@ -2623,7 +2637,7 @@
                 let tbl = '<table style="width: 100%; border-collapse: collapse; font-size: 0.85rem;">';
                 tbl += '<thead><tr style="border-bottom: 1px solid var(--light-gray);"><th style="text-align: left; padding: 8px;">Model</th><th style="text-align: right; padding: 8px;">Avg Cost/Session</th><th style="text-align: right; padding: 8px;">Avg Tokens/Session</th><th style="text-align: right; padding: 8px;">Sessions</th></tr></thead><tbody>';
                 models.forEach(m => {
-                    tbl += `<tr style="border-bottom: 1px solid var(--light-gray);"><td style="padding: 8px;">${m.model}</td><td style="text-align: right; padding: 8px; color: var(--spring-green);">$${(m.avg_cost_per_session || 0).toFixed(2)}</td><td style="text-align: right; padding: 8px;">${formatNumber(m.avg_tokens_per_session || 0)}</td><td style="text-align: right; padding: 8px;">${m.session_count || 0}</td></tr>`;
+                    tbl += `<tr style="border-bottom: 1px solid var(--light-gray);"><td style="padding: 8px;">${m.model}</td><td style="text-align: right; padding: 8px; color: var(--spring-green);">$${(m.avg_cost_per_session || 0).toFixed(2)}</td><td style="text-align: right; padding: 8px;">${tokenHtml(m.avg_tokens_per_session)}</td><td style="text-align: right; padding: 8px;">${m.session_count || 0}</td></tr>`;
                 });
                 tbl += '</tbody></table>';
                 tableEl.insertAdjacentHTML('beforeend', tbl);
@@ -2685,7 +2699,7 @@
         statsEl.textContent = '';
         statsEl.insertAdjacentHTML('beforeend', `
             <div class="stat-card"><div class="number">${formatNumber(d.total_interactions || 0)}</div><div class="label">Sessions</div></div>
-            <div class="stat-card"><div class="number">${formatNumber(d.total_tokens || 0)}</div><div class="label">Total Tokens</div></div>
+            <div class="stat-card"><div class="number">${tokenHtml(d.total_tokens)}</div><div class="label">Total Tokens</div></div>
             <div class="stat-card"><div class="number">${formatNumber(d.total_messages || 0)}</div><div class="label">Messages</div></div>
             <div class="stat-card"><div class="number">${formatNumber(d.total_file_ops || 0)}</div><div class="label">File Ops</div></div>
             <div class="stat-card"><div class="number">${formatNumber(d.total_bash || 0)}</div><div class="label">Bash Cmds</div></div>
@@ -2856,13 +2870,13 @@
         const drillVal = 'font-weight:600;text-align:right;';
         summaryEl.insertAdjacentHTML('beforeend', `
             <div class="token-card total">
-                <div class="value">${formatNumber(tokens.total || 0)}</div>
+                <div class="value">${tokenHtml(tokens.total)}</div>
                 <div class="label">Total Tokens</div>
                 <div style="${drillGrid}">
-                    <span style="${drillLabel}">Input</span><span style="${drillVal}color:#004BFF;">${formatNumber(tokens.input || 0)}</span>
-                    <span style="${drillLabel}">Output</span><span style="${drillVal}color:#6E87FF;">${formatNumber(tokens.output || 0)}</span>
-                    <span style="${drillLabel}">Cache Write</span><span style="${drillVal}color:#FF7A20;">${formatNumber(tokens.cache_creation || 0)}</span>
-                    <span style="${drillLabel}">Cache Read</span><span style="${drillVal}color:#00D35D;">${formatNumber(tokens.cache_read || 0)}</span>
+                    <span style="${drillLabel}">Input</span><span style="${drillVal}color:#004BFF;">${tokenHtml(tokens.input || 0)}</span>
+                    <span style="${drillLabel}">Output</span><span style="${drillVal}color:#6E87FF;">${tokenHtml(tokens.output || 0)}</span>
+                    <span style="${drillLabel}">Cache Write</span><span style="${drillVal}color:#FF7A20;">${tokenHtml(tokens.cache_creation || 0)}</span>
+                    <span style="${drillLabel}">Cache Read</span><span style="${drillVal}color:#00D35D;">${tokenHtml(tokens.cache_read || 0)}</span>
                 </div>
             </div>
             <div class="token-card" style="border-color:#00D35D; background: linear-gradient(135deg, rgba(0,211,93,0.06) 0%, rgba(0,211,93,0.02) 100%);">
@@ -2918,7 +2932,8 @@
                     options: {
                         indexAxis: 'y',
                         responsive: true,
-                        plugins: { legend: { display: false } }
+                        plugins: { legend: { display: false }, tooltip: tokenTooltip() },
+                        scales: { x: { ticks: TOKEN_TICKS } }
                     }
                 }
             );
@@ -2964,7 +2979,7 @@
                             backgroundColor: ['#004BFF', '#6E87FF', '#FF7A20', '#00D35D']
                         }]
                     },
-                    options: { responsive: true, plugins: { legend: { position: 'bottom' } } }
+                    options: { responsive: true, plugins: { legend: { position: 'bottom' }, tooltip: tokenTooltip(ctx => ctx.label) } }
                 }
             );
         }
@@ -3023,9 +3038,11 @@
                 },
                 options: {
                     responsive: true,
-                    plugins: { legend: { display: true, position: 'top' } },
+                    plugins: { legend: { display: true, position: 'top' }, tooltip: { callbacks: { label: ctx => ctx.datasetIndex === 0
+                        ? 'Tokens: ' + formatTokens(ctx.parsed.y) + ' (' + formatTokensExact(ctx.parsed.y) + ')'
+                        : (ctx.dataset.label + ': $' + (ctx.parsed.y || 0).toFixed(2)) } } },
                     scales: {
-                        y: { beginAtZero: true, position: 'left', title: { display: true, text: 'Tokens' } },
+                        y: { beginAtZero: true, position: 'left', title: { display: true, text: 'Tokens' }, ticks: TOKEN_TICKS },
                         y1: { beginAtZero: true, position: 'right', grid: { drawOnChartArea: false },
                             title: { display: true, text: 'Cost ($)' },
                             ticks: { callback: v => '$' + v.toFixed(0) }
@@ -3051,7 +3068,7 @@
                             backgroundColor: bySource.map((_, i) => brandColor(i))
                         }]
                     },
-                    options: { responsive: true, plugins: { legend: { position: 'bottom' } } }
+                    options: { responsive: true, plugins: { legend: { position: 'bottom' }, tooltip: tokenTooltip(ctx => ctx.label) } }
                 }
             );
         }
@@ -3076,6 +3093,7 @@
                         responsive: true,
                         plugins: {
                             legend: { position: 'bottom' },
+                            tooltip: tokenTooltip(ctx => ctx.label),
                             title: { display: true, text: `${cachePercent.toFixed(1)}% of input served from cache` }
                         }
                     }
@@ -3138,11 +3156,11 @@
             card.insertAdjacentHTML('beforeend', `
                 <div class="model-name">${m.model}</div>
                 <div class="model-stats">
-                    <div class="model-stat"><div class="value">${formatNumber((m.input_tokens||0) + (m.output_tokens||0) + (m.cache_creation||0) + (m.cache_read||0))}</div><div class="label">Total</div></div>
-                    <div class="model-stat"><div class="value">${formatNumber(m.input_tokens || 0)}</div><div class="label">Input</div></div>
-                    <div class="model-stat"><div class="value">${formatNumber(m.output_tokens || 0)}</div><div class="label">Output</div></div>
-                    <div class="model-stat"><div class="value">${formatNumber(m.cache_creation || 0)}</div><div class="label">Cache Write</div></div>
-                    <div class="model-stat"><div class="value">${formatNumber(m.cache_read || 0)}</div><div class="label">Cache Read</div></div>
+                    <div class="model-stat"><div class="value">${tokenHtml((m.input_tokens||0) + (m.output_tokens||0) + (m.cache_creation||0) + (m.cache_read||0))}</div><div class="label">Total</div></div>
+                    <div class="model-stat"><div class="value">${tokenHtml(m.input_tokens || 0)}</div><div class="label">Input</div></div>
+                    <div class="model-stat"><div class="value">${tokenHtml(m.output_tokens || 0)}</div><div class="label">Output</div></div>
+                    <div class="model-stat"><div class="value">${tokenHtml(m.cache_creation || 0)}</div><div class="label">Cache Write</div></div>
+                    <div class="model-stat"><div class="value">${tokenHtml(m.cache_read || 0)}</div><div class="label">Cache Read</div></div>
                     <div class="model-stat"><div class="value">${formatNumber(m.calls || 0)}</div><div class="label">Calls</div></div>
                 </div>
             `);
@@ -3857,7 +3875,7 @@
                 </div>
                 <div class="user-card-stats">
                     <div class="user-stat"><div class="value">${formatNumber(user.total_sessions || user.sessions || 0)}</div><div class="label">Sessions</div></div>
-                    <div class="user-stat"><div class="value">${formatNumber(user.total_tokens || user.tokens || 0)}</div><div class="label">Tokens</div></div>
+                    <div class="user-stat"><div class="value">${tokenHtml(user.total_tokens != null ? user.total_tokens : user.tokens)}</div><div class="label">Tokens</div></div>
                     <div class="user-stat"><div class="value">${user.total_projects || user.projects || 0}</div><div class="label">Projects</div></div>
                 </div>
             `);
@@ -3881,7 +3899,7 @@
                     <td style="font-weight: 600;">${u.display_name || u.username}</td>
                     <td>${hosts}</td>
                     <td>${formatNumber(u.total_sessions || 0)}</td>
-                    <td>${formatNumber(u.total_tokens || 0)}</td>
+                    <td>${tokenHtml(u.total_tokens)}</td>
                     <td>${u.total_projects || 0}</td>
                     <td><span style="font-size: 0.85rem;">${topModel}</span></td>
                     <td>${lastActive}</td>
@@ -3958,7 +3976,7 @@
                             backgroundColor: byModel.map((_, i) => brandColor(i))
                         }]
                     },
-                    options: { responsive: true, plugins: { legend: { position: 'bottom' } } }
+                    options: { responsive: true, plugins: { legend: { position: 'bottom' }, tooltip: tokenTooltip(ctx => ctx.label) } }
                 }
             );
         }
@@ -4049,7 +4067,7 @@
                 row.insertAdjacentHTML('beforeend', `
                     <td>${u.display_name || u.username}</td>
                     <td>${formatNumber(u.sessions || 0)}</td>
-                    <td>${formatNumber(u.tokens || 0)}</td>
+                    <td>${tokenHtml(u.tokens)}</td>
                     <td>${u.projects || 0}</td>
                     <td>${u.last_seen || '--'}</td>
                 `);
