@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+LAV-100: OpenAI requests over 272K input tokens, cached input included, pay the long-context prices. The default price list covers `gpt-6.2-sol`, `gpt-6.2-astra` and `gpt-6.3-astra`. Older models are not changed: their Codex rows before 2026-11-06 hold running totals, so the higher prices need a separate row from that date (`lav pricing add`).
+
+LAV-100: Claude Opus 5.6 ($4 input, $20 output, $0.20 cache read per million tokens) and Claude Sonnet 5.6 ($2, $10, $0.10) are in the default price list from 2026-12-21. Claude Fable 5.2 ($8, $40, $0.20) is there too, from 2026-11-09.
+
 LAV-121: requests from the person also render as Markdown, with the same safe renderer as the answers. Commands and tool output stay literal.
 
 ## 0.3.2 — 2026-12-21

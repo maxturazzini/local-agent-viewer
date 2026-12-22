@@ -50,10 +50,12 @@ LONG_CONTEXT_COLUMNS = {
 # prompt is a cache hit." So strictly greater than, and the whole request moves.
 # No lc price for the 1-hour cache write: it is 2x the input price of the tier
 # applied (1.00 here).
-# Every other Claude model is flat across the context window. OpenAI's tier
-# (>272K, see the notes below) is deliberately not loaded: Codex rows in
-# token_usage hold cumulative totals that are not single requests, so it would
-# price them wrongly. The columns can hold it, no code change needed.
+# Every other Claude model is flat across the context window. OpenAI (LAV-100):
+# "Above 272,000 input tokens, Long rates apply to all input and output tokens in
+# that request", cached input included. Only models released after LAV-99 are here,
+# because this dict reaches every row of a model: Codex rows before 2026-11-06 hold
+# cumulative totals, not single requests. An older model needs its own row from
+# that date (`lav pricing add --from-date 2026-11-06 --long-context-threshold ...`).
 LONG_CONTEXT_TIERS = {
     "claude-haiku-5-5": {
         "long_context_threshold": 100000,
@@ -61,6 +63,27 @@ LONG_CONTEXT_TIERS = {
         "lc_output": 2.50,
         "lc_cache_write": 0.625,
         "lc_cache_read": 0.05,
+    },
+    "gpt-6.2-sol": {
+        "long_context_threshold": 272000,
+        "lc_input": 4.00,
+        "lc_output": 15.00,
+        "lc_cache_write": 5.00,
+        "lc_cache_read": 0.20,
+    },
+    "gpt-6.2-astra": {
+        "long_context_threshold": 272000,
+        "lc_input": 16.00,
+        "lc_output": 60.00,
+        "lc_cache_write": 20.00,
+        "lc_cache_read": 0.80,
+    },
+    "gpt-6.3-astra": {
+        "long_context_threshold": 272000,
+        "lc_input": 16.00,
+        "lc_output": 60.00,
+        "lc_cache_write": 20.00,
+        "lc_cache_read": 0.80,
     },
 }
 
@@ -71,6 +94,16 @@ DEFAULT_PRICING = [
     # with no pricing at all (see seed_default_pricing). A model priced by hand
     # at its real release date is left alone; do NOT rely on the UNIQUE
     # (model, from_date) constraint to dedupe (LAV-76).
+    ("claude-fable-5-2", "anthropic", 8.00, 40.00, 10.00, 0.20, "2026-11-09", None,
+     "Fable 5.2, platform.claude.com/docs pricing 2026-12-21. Cache read = 0.025x input. "
+     "Cache write 1h calcolato a 2x input; fast mode e batch non modellati."),
+    # Opus 5.6 e Sonnet 5.6 (2026-12-21): stessi prezzi dei 5.5, cache read a 0.05x.
+    ("claude-opus-5-6", "anthropic", 4.00, 20.00, 5.00, 0.20, "2026-12-21", None,
+     "Opus 5.6, platform.claude.com/docs pricing 2026-12-21. Cache read = 0.05x input. "
+     "Cache write 1h calcolato a 2x input; fast mode e batch non modellati."),
+    ("claude-sonnet-5-6", "anthropic", 2.00, 10.00, 2.50, 0.10, "2026-12-21", None,
+     "Sonnet 5.6, platform.claude.com/docs pricing 2026-12-21. Cache read = 0.05x input. "
+     "Cache write 1h calcolato a 2x input; fast mode e batch non modellati."),
     # Opus 5.5 (2026-09-22) taglia del 20% input/output rispetto a Opus 5 e
     # porta il cache read a 0.05x dell'input (0.20) invece del solito 0.1x.
     ("claude-opus-5-5", "anthropic", 4.00, 20.00, 5.00, 0.20, "2026-09-22", None,
@@ -157,6 +190,15 @@ DEFAULT_PRICING = [
     ("gpt-6.1-terra", "openai", 1.00, 5.00, 1.25, 0.05, "2026-10-26", None,
      "GPT-6.1 Terra, developers.openai.com/api/docs/pricing, verificato 2026-11-02. "
      "Sopra 272K token 2/7.50, cache write 12h 2.50, fast e batch non modellati."),
+    ("gpt-6.2-sol", "openai", 2.00, 10.00, 2.50, 0.10, "2026-11-17", None,
+     "OpenAI, developers.openai.com/api/docs/pricing 2026-12-21. Oltre 272K token "
+     "fascia alta (LONG_CONTEXT_TIERS). Fast e batch non modellati."),
+    ("gpt-6.2-astra", "openai", 8.00, 40.00, 10.00, 0.40, "2026-11-17", None,
+     "OpenAI, developers.openai.com/api/docs/pricing 2026-12-21. Oltre 272K token "
+     "fascia alta (LONG_CONTEXT_TIERS). Fast e batch non modellati."),
+    ("gpt-6.3-astra", "openai", 8.00, 40.00, 10.00, 0.40, "2026-12-11", None,
+     "OpenAI, developers.openai.com/api/docs/pricing 2026-12-21. Oltre 272K token "
+     "fascia alta (LONG_CONTEXT_TIERS). Fast e batch non modellati."),
     ("gpt-6-luna", "openai", 0.10, 0.50, 0.125, 0.01, "2026-09-03", None,
      "GPT-6 Luna (developers.openai.com/api/docs/pricing). Long context >272K "
      "0.20/0.75, fast 2x, batch/flex 0.5x: non modellati."),
