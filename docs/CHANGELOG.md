@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.4.0 — 2026-12-27
 
 LAV-122: Google Antigravity is a source. `lav-parse` reads the conversations of the app, its IDE and its CLI from `~/.gemini/antigravity*/`, and `lav-parse-antigravity` reads only those.
 

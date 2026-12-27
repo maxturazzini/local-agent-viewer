@@ -17,6 +17,10 @@
 
 ---
 
+## What's new in 0.4.0
+
+**Google Antigravity** joins Claude Code, Codex, Claude Desktop and ChatGPT. `lav-parse` finds its conversations on its own and adds them to every view, with messages, tool calls, tokens, permission waits and subagents. Gemini models have prices, so you can compare what the work would cost at API rates across agents. Conversations from before 21 May 2026 are encrypted and stay out. [How it works](#parser-options) · [Changelog](docs/CHANGELOG.md#040--2026-12-27)
+
 ## What's new in 0.3.2
 
 Interactions transcripts separate your requests, the agents' work and the answer. Agent activity runs on a thin timeline with groups such as **4 commands**, tool errors you can see at a glance and the original data one click away. Assistant answers render as Markdown, safely and offline. Token counts read 12k, 1,27m or 2,35M across Interactions and Dashboard, with the exact number on hover. [Interaction details](#interaction-details) · [Changelog](docs/CHANGELOG.md#032--2026-12-21)
@@ -163,7 +167,7 @@ CLAUDE_AI_EXPORT_PATH=           # Folder of Anthropic claude.ai export (data-*-
 
 1. Use **Python 3.12 or newer** on each machine. If your virtual environment uses an older Python, create a new one and update any service paths.
 2. From the updated checkout, run `python -m pip install -e .` in the environment that runs LAV. Include the same extras you use, for example `python -m pip install -e ".[all]"`. In a multi-machine setup, upgrade agents before the collector.
-3. Restart the LAV services you run. Check **Settings → About** or `GET /api/health` for version `0.3.2`.
+3. Restart the LAV services you run. Check **Settings → About** or `GET /api/health` for version `0.4.0`.
 
 Existing databases work without a full reparse. For more precise historical timing, see [Reading Day View](#reading-day-view). Earlier Codex token totals can still be inflated. The per-request fix applies to newly parsed usage. See [LAV-99 in the changelog](docs/CHANGELOG.md) for details.
 
