@@ -206,11 +206,12 @@ ORIGINS = (ORIGIN_INTERACTIVE, ORIGIN_RELAYED, ORIGIN_AUTOMATED, ORIGIN_HARNESS,
 
 # Claude Code writes `entrypoint` on every transcript record since March 2026.
 ORIGIN_INTERACTIVE_ENTRYPOINTS = ("claude-vscode", "cli", "claude-desktop")
-ORIGIN_AUTOMATED_ENTRYPOINTS = ("sdk-cli", "sdk-ts")
+# antigravity-*: the conversation's own `source`, written by the parser (LAV-122).
+ORIGIN_AUTOMATED_ENTRYPOINTS = ("sdk-cli", "sdk-ts", "antigravity-sdk")
 # Sources that only exist with a person typing in an app.
 ORIGIN_INTERACTIVE_SOURCES = ("chatgpt", "claude_ai", "cowork_desktop", "cowork_remote",
                               "codex_cli", "codex_desktop", "codex_vscode", "codex_local",
-                              "chatgpt_work_desktop")
+                              "chatgpt_work_desktop", "antigravity")
 # Built-in, not private: a Codex guardian (session_meta.source.subagent.other) and
 # a Claude Desktop scheduled task (title rewritten by strip_system_tags).
 ORIGIN_GUARDIAN_META_MARKER = '"guardian"'
@@ -437,6 +438,10 @@ _ERROR_CLASS_MARKERS = (
         # The harness's own preamble to a security refusal; catches the whole
         # family regardless of how the sentence before it is phrased.
         "For security, Claude Code",
+        # LAV-122, Antigravity: a protected path, and a person's refusal.
+        "Matches hardcoded system protection boundary",
+        "User denied permission",
+        "user denied permission",
     )),
     (ERROR_CLASS_INTERRUPTED, (
         "Tool permission request failed",
@@ -450,6 +455,7 @@ _ERROR_CLASS_MARKERS = (
         "InputValidationError",
         "Failed to parse command",
         "No such tool available",
+        "invalid tool call error",  # LAV-122, Antigravity
     )),
 )
 

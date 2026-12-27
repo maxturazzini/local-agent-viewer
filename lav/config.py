@@ -242,6 +242,7 @@ SOURCE_COWORK_DESKTOP = "cowork_desktop"
 SOURCE_CHATGPT = "chatgpt"
 SOURCE_CLAUDE_AI = "claude_ai"
 SOURCE_COWORK_REMOTE = "cowork_remote"  # LAV-94: cloud sessions fetched via teleport
+SOURCE_ANTIGRAVITY = "antigravity"      # LAV-122: Google Antigravity (app, IDE, CLI)
 
 # Codex surfaces derived from session_meta.payload.originator (LAV-74).
 # codex_cli stays the internal watermark key and sync alias for all Codex
@@ -477,6 +478,26 @@ def get_cowork_sessions_dirs(
             dirs = list(COWORK_SESSIONS_DIRS_DEFAULT)
 
     return [d for d in dirs if d.exists() and d.is_dir()]
+
+
+def get_antigravity_dirs(
+    overrides: Optional[List[str]] = None,
+) -> List[Path]:
+    """Google Antigravity's data folders that hold conversations (LAV-122).
+
+    The app, its standalone IDE and its CLI each have one, with the same layout; the
+    app's comes first and wins when a conversation is in more than one. The setting
+    `sources.antigravity_dirs` replaces the list. `antigravity-backup` is the app's
+    own copy from its May 2026 migration and is left out.
+    """
+    if overrides:
+        dirs = [_expand_path(p) for p in overrides if p and str(p).strip()]
+    else:
+        dirs = _coerce_path_list((load_local_settings().get("sources") or {}).get("antigravity_dirs"))
+        if not dirs:
+            home = Path.home() / ".gemini"
+            dirs = [home / name for name in ("antigravity", "antigravity-ide", "antigravity-cli")]
+    return [d for d in dirs if (d / "conversations").is_dir()]
 
 
 def get_cowork_remote_spaces_files(

@@ -5089,6 +5089,17 @@ def parse_cowork_sessions(
 # MAIN
 # ===========================================================================
 
+def _parse_antigravity(conn, full, since, project_filter=None):
+    """LAV-122. Imported here: that module imports this one. A format change in a
+    third-party app must not cost the run that has just parsed everything else."""
+    from lav.parsers.antigravity import parse_antigravity_sessions
+    try:
+        parse_antigravity_sessions(conn, full, reread=bool(since), project_filter=project_filter)
+    except Exception as e:
+        conn.rollback()
+        print(f"[warn] Antigravity parse failed, everything else is stored: {type(e).__name__}: {e}")
+
+
 def _launch_background_classify():
     """Launch lav-classify as a detached background process after parsing.
 
@@ -5130,6 +5141,7 @@ def main():
     parser.add_argument("--include-codex", action="store_true",
                         help="Deprecated no-op: Codex CLI sessions are now included by default")
     parser.add_argument("--exclude-codex", action="store_true", help="Skip Codex CLI sessions")
+    parser.add_argument("--exclude-antigravity", action="store_true", help="Skip Google Antigravity conversations")
     parser.add_argument("--include-cowork", action="store_true", help="Include Cowork/Claude Desktop sessions")
     parser.add_argument("--claude-projects-dir", action="append", default=None)
     parser.add_argument("--codex-sessions-dir", action="append", default=None)
@@ -5205,6 +5217,8 @@ def main():
         if args.include_cowork:
             parse_cowork_sessions(conn, args.full, project_filter=args.project,
                                   cowork_sessions_dirs=cowork_roots, since=since)
+        if not args.exclude_antigravity:
+            _parse_antigravity(conn, args.full, since, args.project)
     else:
         print("Parsing all projects from:")
         for root in claude_roots:
@@ -5222,6 +5236,8 @@ def main():
                                  state_db_path=args.codex_state_db)
         if args.include_cowork:
             parse_cowork_sessions(conn, args.full, cowork_sessions_dirs=cowork_roots, since=since)
+        if not args.exclude_antigravity:
+            _parse_antigravity(conn, args.full, since)
 
         print(f"\n{'='*60}")
         print("Summary")

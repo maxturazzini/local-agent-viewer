@@ -37,6 +37,7 @@ from lav.config import (
     SOURCE_COWORK_DESKTOP,
     SOURCE_CHATGPT,
     SOURCE_COWORK_REMOTE,
+    SOURCE_ANTIGRAVITY,
     CODEX_SOURCE_ALIASES,
     get_claude_projects_dirs,
     get_chatgpt_export_path,
@@ -63,6 +64,7 @@ from lav.parsers.jsonl import (
     ingest_remote_sessions,
 )
 from lav.parsers.chatgpt import parse_chatgpt_export
+from lav.parsers.antigravity import parse_antigravity_sessions
 from lav.parsers.cowork_remote import parse_cowork_remote_sessions
 from lav.queries import (
     run_query,
@@ -440,6 +442,8 @@ def sync_data(scope: str, project: str = None, user: str = None,
                     # LAV-94: parse-only. The `claude --teleport` fetch never runs
                     # from the server: it is lav-parse-cowork-remote's job.
                     results.extend(parse_cowork_remote_sessions(conn))
+                elif source == SOURCE_ANTIGRAVITY:
+                    results.extend(parse_antigravity_sessions(conn, full))
 
             conn.close()
 

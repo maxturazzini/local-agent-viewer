@@ -1797,6 +1797,7 @@
         if (sid.startsWith('chatgpt:')) return sid.substring(8, 16);
         // LAV-94: cowork_remote ids are the bare cloud id session_01…
         if (sid.startsWith('session_')) return sid.substring(8, 16);
+        if (sid.startsWith('antigravity:')) return sid.substring(12, 20);
         return sid.substring(0, 8);
     }
 
@@ -1896,6 +1897,7 @@
                 codex_desktop: 'Codex Desktop',
                 codex_vscode: 'Codex (VS Code)',
                 codex_local: 'Codex (local)',
+                antigravity: 'Antigravity',
             };
             const distinctSources = new Set();
             projects.forEach(p => {
@@ -2406,6 +2408,9 @@
         if (i.description) return String(i.description);
         if (i.url) return String(i.url);
         if (i.query) return String(i.query);
+        // LAV-122: Antigravity spells its arguments in PascalCase
+        const pascal = i.CommandLine || i.Path || i.AbsolutePath || i.TargetFile || i.DirectoryPath || i.Query || i.Role || i.focus;
+        if (pascal) return String(pascal);
         return Object.keys(i).join(', ');
     }
     /* pretty input block for the expanded detail (escaped HTML) */
@@ -2433,7 +2438,7 @@
           only ever reaches textContent, or renderMarkdown() for requests and assistant text.
        ====================================================================== */
     const TX_BLOCK = 200;
-    const TX_COMMAND_TOOLS = new Set(['Bash', 'shell', 'shell_command', 'exec_command', 'local_shell']);
+    const TX_COMMAND_TOOLS = new Set(['Bash', 'shell', 'shell_command', 'exec_command', 'local_shell', 'run_command']);
     const TX_CALL_TYPES = new Set(['tool_use', 'server_tool_use', 'mcp_tool_use', 'function_call', 'custom_tool_call']);
     const TX_TEXT_TYPES = new Set(['text', 'input_text', 'output_text']);
     const TX_ATTACHMENT_TYPES = { image: 'Image', image_url: 'Image', input_image: 'Image', document: 'Document', file: 'File', input_file: 'File' };
@@ -2748,7 +2753,7 @@
         }
         function aside(e){
             const p = e.part;
-            const labels = { developer: 'Codex instructions', thinking: 'Thinking', empty: '(empty message)', attachment: 'Attachment in the original' };
+            const labels = { developer: String((interaction || {}).session_id).startsWith('antigravity:') ? 'Antigravity note' : 'Codex instructions', thinking: 'Thinking', empty: '(empty message)', attachment: 'Attachment in the original' };
             const d = disclosure('tx-aside', e);
             const s = txEl('summary');
             let preview = '';

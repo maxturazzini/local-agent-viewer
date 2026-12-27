@@ -223,6 +223,11 @@ _CODEX_SESSION_PREFIX = "codex:"
 # codex_apps, cua_repl...), so this one value is the whole rule.
 CODEX_BUILTIN_SERVER = "codex"
 
+# LAV-122: the same rule for Google Antigravity's own tools (search_web, update_focus,
+# manage_task, ...). An MCP server reached from Antigravity keeps its own name.
+_ANTIGRAVITY_SESSION_PREFIX = "antigravity:"
+ANTIGRAVITY_BUILTIN_SERVER = "antigravity"
+
 
 def tool_kind(session_id, server_name, tool_name):
     """Classify one mcp_tool_calls row as TOOL_KIND_MCP or TOOL_KIND_BUILTIN_HOST.
@@ -261,6 +266,8 @@ def tool_kind(session_id, server_name, tool_name):
             and (tool_name or "").split(":")[-1].strip() in CLAUDE_AI_BUILTIN_TOOLS):
         return TOOL_KIND_BUILTIN_HOST
     if sid.startswith(_CODEX_SESSION_PREFIX) and (server_name or "") == CODEX_BUILTIN_SERVER:
+        return TOOL_KIND_BUILTIN_HOST
+    if sid.startswith(_ANTIGRAVITY_SESSION_PREFIX) and (server_name or "") == ANTIGRAVITY_BUILTIN_SERVER:
         return TOOL_KIND_BUILTIN_HOST
     return TOOL_KIND_MCP
 

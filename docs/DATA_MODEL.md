@@ -15,7 +15,7 @@ LAV reads logs from different agents and normalizes them into **a single
 SQLite database**. Every conversation is tagged with its source
 (`session_sources.source`).
 
-### The 6 sources
+### The 7 sources
 
 | Source (`source`) | Where from | `session_id` prefix |
 |---|---|---|
@@ -25,6 +25,7 @@ SQLite database**. Every conversation is tagged with its source
 | `chatgpt` | ChatGPT export | `chatgpt:` + id |
 | `claude_ai` | claude.ai account export | `claudeai:` + id |
 | `cowork_remote` | Cowork / Claude Code sessions logged in the cloud, fetched with `claude --teleport` (LAV-94) | none — the real cloud id, e.g. `session_01X9Nuwi...` |
+| `antigravity` | Google Antigravity app, IDE and CLI, local SQLite files (LAV-122) | `antigravity:` + uuid |
 
 #### Codex surfaces (LAV-74)
 
@@ -89,7 +90,7 @@ LAV reconciles them with **two strategies**:
 | Model | Typical source | Relationship | `parent_session_id` |
 |---|---|---|---|
 | **MERGED** | `cowork_desktop`, `cowork_remote` | one conversation = one row | always `NULL` |
-| **MASTER / DERIVED** | `claude_code`; Codex rollouts begun after the node's `codex:own_identity_since` (LAV-99) | one master + N subagents | children point to the master |
+| **MASTER / DERIVED** | `claude_code`; Codex rollouts begun after the node's `codex:own_identity_since` (LAV-99); `antigravity` | one master + N subagents | children point to the master |
 
 ### 2.1 MERGED model — Cowork
 

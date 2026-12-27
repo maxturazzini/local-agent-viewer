@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+LAV-122: Google Antigravity is a source. `lav-parse` reads the conversations of the app, its IDE and its CLI from `~/.gemini/antigravity*/`, and `lav-parse-antigravity` reads only those.
+
+- Messages, thinking, tool calls with their outcome, tokens per request, model, project, branch and title. Subagents appear under the conversation that started them, with their tokens and cost in its total.
+- Turn start and end and permission waits are recorded by the app, so Day View and Time Intelligence show them as recorded, not estimated. A turn restarted by a subagent's report or an ended background task does not count as your request.
+- Conversations from before 21 May 2026 are encrypted: LAV counts them and leaves them out.
+- The transcript page shows Antigravity's commands and paths in the call list, and the app's own notifications as collapsed notes.
+- Gemini models are in the default price list, from Gemini 3 Flash to Gemini 4 and Helium, with launch prices and announced changes by date (3.8 Flash and 3.6 Flash double on 2027-01-01, Gemini 4 cache writes are charged from 2027-01-12). Costs are API list prices, so they are an estimate on a Google AI plan.
+- GPT-5.6 Sol is back to $5 input and $30 output, $10 and $45 over 272K input tokens. The default list has it from 2026-12-01; a database that already prices this model needs `lav pricing add`.
+- Copy the history to a collector with `lav reconcile --since 2026-05-21`: old conversations are behind the sync cursor.
+- After updating, run `pip install -e .` for the new command and the version number, then restart the server and `lav-mcp`.
+
 LAV-100: OpenAI requests over 272K input tokens, cached input included, pay the long-context prices. The default price list covers `gpt-6.2-sol`, `gpt-6.2-astra` and `gpt-6.3-astra`. Older models are not changed: their Codex rows before 2026-11-06 hold running totals, so the higher prices need a separate row from that date (`lav pricing add`).
 
 LAV-100: Claude Opus 5.6 ($4 input, $20 output, $0.20 cache read per million tokens) and Claude Sonnet 5.6 ($2, $10, $0.10) are in the default price list from 2026-12-21. Claude Fable 5.2 ($8, $40, $0.20) is there too, from 2026-11-09.

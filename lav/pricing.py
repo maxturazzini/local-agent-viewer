@@ -78,6 +78,16 @@ LONG_CONTEXT_TIERS = {
         "lc_cache_write": 20.00,
         "lc_cache_read": 0.80,
     },
+    # LAV-122. Google: "If a query input context is longer than 200K tokens, all tokens
+    # (input and output) are charged at long context rates". No Gemini 3.5 or later has
+    # a second tier.
+    "gemini-3.1-pro-preview": {
+        "long_context_threshold": 200000,
+        "lc_input": 4.00,
+        "lc_output": 18.00,
+        "lc_cache_write": 0,
+        "lc_cache_read": 0.40,
+    },
     "gpt-6.3-astra": {
         "long_context_threshold": 272000,
         "lc_input": 16.00,
@@ -159,9 +169,15 @@ DEFAULT_PRICING = [
     # sul payload della pagina e ricontrollato contro le tabelle batch (meta')
     # e fast mode (doppio), che tornano entrambe. I valori precedenti
     # (5/30, 2.50/15, 1.00/6.00) non hanno mai corrisposto al reale.
-    ("gpt-5.6-sol", "openai", 4.00, 20.00, 5.00, 0.40, "2024-01-01", None,
-     "Prezzo promozionale 4/20, garantito almeno fino al 2026-11-21: "
-     "ricontrollare dopo quella data, potrebbe tornare a 5/30."),
+    # Promozione finita: il listino ufficiale il 2026-12-27 dice 5/30. OpenAI non
+    # pubblica il giorno; 1 dicembre viene da fonti terze (una dice 30 novembre).
+    # Oltre 272K token 10/45, cache read 1.00, cache write 12.50: non sta in
+    # LONG_CONTEXT_TIERS, che varrebbe anche per la riga chiusa (vedi la nota li').
+    ("gpt-5.6-sol", "openai", 4.00, 20.00, 5.00, 0.40, "2024-01-01", "2026-12-01",
+     "Prezzo promozionale 4/20, finito a fine novembre 2026."),
+    ("gpt-5.6-sol", "openai", 5.00, 30.00, 6.25, 0.50, "2026-12-01", None,
+     "Fine della promozione, developers.openai.com/api/docs/pricing 2026-12-27. "
+     "Data del cambio da fonti terze, non da OpenAI."),
     ("gpt-5.6-terra", "openai", 2.00, 12.00, 2.50, 0.20, "2024-01-01"),
     ("gpt-5.6-luna", "openai", 0.20, 1.20, 0.25, 0.02, "2024-01-01"),
     # GPT-6 Astra, uscita 2026-09-03: from_date reale, non il 2024-01-01 di
@@ -209,6 +225,50 @@ DEFAULT_PRICING = [
     ("codex-auto-review", "openai", 0, 0, 0, 0, "2024-01-01", None,
      "Codex internal auto-approval review model (hidden slug, no public "
      "listing). Zero on purpose: billed on the ChatGPT plan, not per-token."),
+    # LAV-122, Google Gemini (Antigravity). Listino Standard a pagamento, output con
+    # i token di ragionamento inclusi, verificato il 2026-12-27 su
+    # aistudio.google.com/docs/pricing e cloud.google.com/vertex-ai/generative-ai/pricing.
+    # Lo storage della cache esplicita (a ora) non e' modellato. Dal 2027-01-12 i Gemini
+    # 4 fanno pagare il cache write 1,25x l'input: la seconda riga c'e' gia'.
+    ("gemini-4-neon", "google", 3.00, 15.00, 0, 0.15, "2026-11-18", "2027-01-12", "Gemini 4 Neon."),
+    ("gemini-4-neon", "google", 3.00, 15.00, 3.75, 0.15, "2027-01-12", None,
+     "Gemini 4 Neon, cache write a pagamento."),
+    ("gemini-4-carbon", "google", 2.00, 10.00, 0, 0.10, "2026-11-10", "2026-12-01",
+     "Gemini 4 Carbon, prezzo di lancio fino al 30 novembre 2026."),
+    ("gemini-4-carbon", "google", 4.00, 20.00, 0, 0.20, "2026-12-01", "2027-01-12", "Gemini 4 Carbon."),
+    ("gemini-4-carbon", "google", 4.00, 20.00, 5.00, 0.20, "2027-01-12", None,
+     "Gemini 4 Carbon, cache write a pagamento (Vertex indica N/A)."),
+    ("gemini-4-argon", "google", 2.00, 10.00, 0, 0.10, "2026-10-13", "2026-12-01",
+     "Gemini 4 Argon, prezzo di lancio fino al 30 novembre 2026."),
+    ("gemini-4-argon", "google", 4.00, 20.00, 0, 0.20, "2026-12-01", None,
+     "Gemini 4 Argon. Dal 2026-12-15 Google lo instrada su Carbon, stesso prezzo."),
+    ("gemini-4-hydrogen", "google", 1.50, 7.50, 0, 0.075, "2026-11-12", "2027-01-12", "Gemini 4 Hydrogen."),
+    ("gemini-4-hydrogen", "google", 1.50, 7.50, 1.875, 0.075, "2027-01-12", None,
+     "Gemini 4 Hydrogen, cache write a pagamento."),
+    ("gemini-helium", "google", 1.50, 7.50, 0, 0.075, "2026-12-18", None,
+     "Gemini Helium. Vertex indica un cache write di 1,875 dal 2027-01-12, il listino API no."),
+    ("gemini-3.8-flash", "google", 0.75, 3.75, 0, 0.075, "2026-09-02", "2027-01-01",
+     "Gemini 3.8 Flash, prezzo di lancio fino al 31 dicembre 2026."),
+    ("gemini-3.8-flash", "google", 1.50, 7.50, 0, 0.15, "2027-01-01", None, "Gemini 3.8 Flash."),
+    ("gemini-3.6-flash", "google", 1.50, 7.50, 0, 0.15, "2026-07-21", "2026-08-13",
+     "Gemini 3.6 Flash al lancio. Cache read e giorno del ribasso da fonti terze."),
+    ("gemini-3.6-flash", "google", 0.75, 3.75, 0, 0.075, "2026-08-13", "2027-01-01",
+     "Gemini 3.6 Flash, prezzo ridotto fino al 31 dicembre 2026."),
+    ("gemini-3.6-flash", "google", 1.50, 7.50, 0, 0.15, "2027-01-01", None, "Gemini 3.6 Flash."),
+    ("gemini-3.5-flash", "google", 1.50, 9.00, 0, 0.15, "2026-05-19", None,
+     "Gemini 3.5 Flash (listino Vertex). Dal 2026-10-08 Google lo instrada su 3.6 Flash."),
+    ("gemini-3.5-flash-lite", "google", 0.30, 2.50, 0, 0.03, "2026-07-21", None, "Gemini 3.5 Flash-Lite."),
+    ("gemini-3.1-pro-preview", "google", 2.00, 12.00, 0, 0.20, "2026-02-19", None,
+     "Gemini 3.1 Pro. Oltre 200K token fascia alta (LONG_CONTEXT_TIERS)."),
+    ("gemini-3-flash-preview", "google", 0.50, 3.00, 0, 0.05, "2025-12-17", None, "Gemini 3 Flash."),
+    # I due nomi che Antigravity registra al posto di gemini-3.5-flash: lo dicono le
+    # conversazioni stesse ("Model Selection from None to Gemini 3.5 Flash (High)").
+    ("gemini-3-flash-b", "google", 1.50, 9.00, 0, 0.15, "2026-05-19", None,
+     "Nome interno di Antigravity per Gemini 3.5 Flash (High)."),
+    # Un alias che cambia modello: la riga si chiude all'uscita di 3.6 Flash, dopo
+    # resta senza prezzo finche' non si sa a cosa punta.
+    ("gemini-default", "google", 1.50, 9.00, 0, 0.15, "2026-05-19", "2026-07-21",
+     "Alias di Antigravity, a luglio 2026 Gemini 3.5 Flash (Medium)."),
 ]
 
 
